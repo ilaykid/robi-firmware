@@ -267,27 +267,176 @@ async function verifyGeminiKey() {
   }
 }
 
-// ---------- Step 2: Voice Selection & Browser Live TTS Sample ----------
+// ---------- Step 2: Voice Selection, Extended Library & Browser Live TTS Sample ----------
+let voiceLibNextToken = "";
+let voiceLibItems = [];
+
+function syncVoiceSelectionUi() {
+  const inp = document.getElementById("inpCustomVoice");
+  if (inp && inp.value !== state.voice) inp.value = state.voice;
+  document.querySelectorAll("#voiceGrid .voice-card").forEach((c) => {
+    const isSel = c.dataset.vid === state.voice;
+    c.classList.toggle("selected", isSel);
+    const tick = c.querySelector(".v-tick");
+    if (tick) tick.textContent = isSel ? "✓" : "";
+  });
+  document.querySelectorAll("#voiceLibGrid .voice-chip").forEach((c) => {
+    c.classList.toggle("selected", c.dataset.vid === state.voice);
+  });
+}
+
+function selectVoice(voiceId) {
+  const clean = String(voiceId || "").trim();
+  if (!clean) return;
+  state.voice = clean;
+  saveDraft();
+  syncVoiceSelectionUi();
+}
+
 function renderVoices() {
   const d = dict();
   const grid = document.getElementById("voiceGrid");
   grid.innerHTML = "";
   for (const v of d.voices) {
     const card = document.createElement("div");
+    card.dataset.vid = v.id;
     card.className = "voice-card" + (state.voice === v.id ? " selected" : "");
     card.innerHTML = `
       <div class="v-name">
         <span>${v.label}</span>
-        <span>${state.voice === v.id ? "✓" : ""}</span>
+        <span class="v-tick">${state.voice === v.id ? "✓" : ""}</span>
       </div>
       <div class="v-desc">${v.desc}</div>
     `;
-    card.addEventListener("click", () => {
-      state.voice = v.id;
-      saveDraft();
-      renderVoices();
-    });
+    card.addEventListener("click", () => selectVoice(v.id));
     grid.appendChild(card);
+  }
+  syncVoiceSelectionUi();
+}
+
+function renderVoiceLibrary() {
+  const d = dict();
+  const grid = document.getElementById("voiceLibGrid");
+  if (!grid) return;
+  grid.innerHTML = "";
+  for (const v of voiceLibItems) {
+    const chip = document.createElement("div");
+    chip.dataset.vid = v.id;
+    chip.className = "voice-chip" + (state.voice === v.id ? " selected" : "");
+
+    const head = document.createElement("div");
+    head.className = "voice-chip-head";
+    const title = document.createElement("strong");
+    title.textContent = v.name || v.id;
+    const vidSpan = document.createElement("span");
+    vidSpan.className = "voice-chip-id";
+    vidSpan.textContent = v.id;
+    head.append(title, vidSpan);
+    chip.appendChild(head);
+
+    const meta = [v.lang, v.accent, v.gender, v.pitch].filter(Boolean).join(" · ");
+    if (meta) {
+      const mEl = document.createElement("div");
+      mEl.className = "voice-chip-meta";
+      mEl.textContent = meta;
+      chip.appendChild(mEl);
+    }
+    if (v.desc) {
+      const descEl = document.createElement("div");
+      descEl.className = "voice-chip-desc";
+      descEl.textContent = v.desc;
+      chip.appendChild(descEl);
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "voice-chip-actions";
+    const selLbl = document.createElement("span");
+    selLbl.style.fontSize = "0.75rem";
+    selLbl.style.color = "#94a3b8";
+    selLbl.textContent = state.voice === v.id ? "✓" : "";
+    const prevBtn = document.createElement("button");
+    prevBtn.type = "button";
+    prevBtn.className = "voice-mini-btn";
+    prevBtn.textContent = d.btnPreviewMini;
+    prevBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      selectVoice(v.id);
+      playVoiceSample(v.id);
+    });
+    actions.append(selLbl, prevBtn);
+    chip.appendChild(actions);
+
+    chip.addEventListener("click", () => selectVoice(v.id));
+    grid.appendChild(chip);
+  }
+}
+
+async function searchVoiceLibrary(append = false) {
+  const d = dict();
+  const key = state.gemini_key.trim();
+  if (!key) {
+    setStatus("voiceLibStatus", d.stVoiceNeedKey, "warn");
+    return;
+  }
+  const btn = document.getElementById("btnSearchVoices");
+  const moreBtn = document.getElementById("btnMoreVoices");
+  if (!append) {
+    voiceLibNextToken = "";
+    voiceLibItems = [];
+  }
+
+  const params = new URLSearchParams();
+  params.set("type", "prebuilt");
+  params.set("page_size", "40");
+  const q = document.getElementById("inpVoiceSearch")?.value.trim();
+  const lang = document.getElementById("selVoiceLang")?.value;
+  const gender = document.getElementById("selVoiceGender")?.value;
+  const pitch = document.getElementById("selVoicePitch")?.value;
+  if (q) params.set("search", q);
+  if (lang) params.append("language_code", lang);
+  if (gender) params.append("gender", gender);
+  if (pitch) params.append("pitch", pitch);
+  if (append && voiceLibNextToken) params.set("page_token", voiceLibNextToken);
+
+  if (btn) btn.disabled = true;
+  setStatus("voiceLibStatus", d.stVoiceLibLoading, "warn");
+
+  try {
+    const baseUrl = `https://generativelanguage.googleapis.com/v1beta/voices?${params.toString()}`;
+    let resp = await fetch(`${baseUrl}&key=${encodeURIComponent(key)}`);
+    if (resp.status === 401 || resp.status === 403) {
+      resp = await fetch(baseUrl, { headers: { "x-goog-api-key": key } });
+    }
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
+      throw new Error(err?.error?.message || `HTTP ${resp.status}`);
+    }
+    const data = await resp.json();
+    const mapped = (data.voices || [])
+      .map((v) => {
+        let id = String(v.id || v.name || "").trim();
+        if (id.startsWith("voices/")) id = id.slice(7);
+        return {
+          id,
+          name: v.display_name || v.displayName || id,
+          lang: v.language_code || v.languageCode || "",
+          accent: v.accent || "",
+          gender: v.gender || "",
+          pitch: v.pitch || "",
+          desc: v.description || "",
+        };
+      })
+      .filter((v) => v.id);
+
+    voiceLibItems = append ? voiceLibItems.concat(mapped) : mapped;
+    voiceLibNextToken = data.next_page_token || data.nextPageToken || "";
+    if (moreBtn) moreBtn.style.display = voiceLibNextToken ? "block" : "none";
+    setStatus("voiceLibStatus", dict().stVoiceLibCount(voiceLibItems.length), voiceLibItems.length ? "ok" : "warn");
+    renderVoiceLibrary();
+  } catch (e) {
+    setStatus("voiceLibStatus", dict().stVoiceLibErr(e.message), "err");
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -318,16 +467,45 @@ function pcm24kBase64ToWavBuffer(b64) {
   return buf;
 }
 
-async function playVoiceSample() {
+function base64ToAudioBufferInput(b64) {
+  const bin = atob(b64);
+  if (
+    bin.length >= 12 &&
+    bin.charCodeAt(0) === 0x52 &&
+    bin.charCodeAt(1) === 0x49 &&
+    bin.charCodeAt(2) === 0x46 &&
+    bin.charCodeAt(3) === 0x46
+  ) {
+    const wav = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) wav[i] = bin.charCodeAt(i);
+    return wav.buffer;
+  }
+  return pcm24kBase64ToWavBuffer(b64);
+}
+
+function extractInteractionAudioB64(data) {
+  for (const out of data?.outputs || []) {
+    if (out?.type === "audio" && out?.data) return out.data;
+  }
+  for (const step of data?.steps || []) {
+    for (const part of step?.content || []) {
+      if (part?.type === "audio" && part?.data) return part.data;
+    }
+  }
+  return null;
+}
+
+async function playVoiceSample(overrideVoice = null) {
   const d = dict();
   const key = state.gemini_key.trim();
   if (!key) {
     setStatus("voiceStatus", d.stVoiceNeedKey, "warn");
     return;
   }
+  const targetVoice = (typeof overrideVoice === "string" && overrideVoice.trim()) || state.voice || "Puck";
   const btn = document.getElementById("btnPlayVoice");
   btn.disabled = true;
-  setStatus("voiceStatus", d.stVoiceLoading(state.voice), "warn");
+  setStatus("voiceStatus", d.stVoiceLoading(targetVoice), "warn");
 
   try {
     if (activeAudioSource) {
@@ -340,35 +518,63 @@ async function playVoiceSample() {
         ? `Hi there! My name is ${state.robot_name || "Robi"}! I am so excited to play, learn, and explore together!`
         : `היי! קוראים לי ${state.robot_name || "רובי"}! איזה כיף להכיר אתכם, בואו נשחק ונחקור יחד!`;
 
-    const resp = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${encodeURIComponent(key)}`,
-      {
+    let b64 = null;
+    try {
+      const iResp = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
         body: JSON.stringify({
-          contents: [{ parts: [{ text: sampleText }] }],
-          generationConfig: {
-            responseModalities: ["AUDIO"],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName: state.voice },
-              },
+          model: "gemini-3.8-flash-lite-tts",
+          input: [
+            {
+              type: "user_input",
+              content: [{ type: "text", text: sampleText }],
             },
+          ],
+          response_format: { type: "audio" },
+          generation_config: {
+            speech_config: [{ voice: targetVoice }],
           },
         }),
+      });
+      if (iResp.ok) {
+        const iData = await iResp.json();
+        b64 = extractInteractionAudioB64(iData);
       }
-    );
+    } catch (_) {}
 
-    if (!resp.ok) {
-      const err = await resp.json().catch(() => ({}));
-      throw new Error(err?.error?.message || `HTTP ${resp.status}`);
+    if (!b64) {
+      const resp = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${encodeURIComponent(key)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: sampleText }] }],
+            generationConfig: {
+              responseModalities: ["AUDIO"],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: { voiceName: targetVoice },
+                },
+              },
+            },
+          }),
+        }
+      );
+
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        throw new Error(err?.error?.message || `HTTP ${resp.status}`);
+      }
+
+      const data = await resp.json();
+      b64 = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
     }
 
-    const data = await resp.json();
-    const b64 = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
     if (!b64) throw new Error(d.stVoiceNoAudio);
 
-    const wavBuf = pcm24kBase64ToWavBuffer(b64);
+    const wavBuf = base64ToAudioBufferInput(b64);
     if (!activeAudioCtx) {
       activeAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
     }
@@ -405,10 +611,10 @@ async function playVoiceSample() {
     source.onended = () => {
       playing = false;
       simulator?.setExternalAudioLevel(0);
-      setStatus("voiceStatus", dict().stVoiceDone(state.voice), "ok");
+      setStatus("voiceStatus", dict().stVoiceDone(targetVoice), "ok");
     };
 
-    setStatus("voiceStatus", d.stVoicePlaying(state.voice), "ok");
+    setStatus("voiceStatus", d.stVoicePlaying(targetVoice), "ok");
     source.start();
     pumpLipSync();
   } catch (e) {
@@ -952,6 +1158,8 @@ function hydrateInputs() {
   syncKidsSectionVisibility();
   document.getElementById("inpRobotName").value = state.robot_name;
   document.getElementById("selLanguage").value = state.language;
+  const inpCv = document.getElementById("inpCustomVoice");
+  if (inpCv) inpCv.value = state.voice || "Puck";
   document.getElementById("rngVolume").value = state.volume;
   document.getElementById("lblVolume").textContent = `${state.volume}%`;
   document.getElementById("rngBrightness").value = state.brightness;
@@ -1032,7 +1240,35 @@ window.addEventListener("DOMContentLoaded", () => {
     state.language = e.target.value;
     saveDraft();
   });
-  document.getElementById("btnPlayVoice").addEventListener("click", playVoiceSample);
+  document.getElementById("btnPlayVoice").addEventListener("click", () => playVoiceSample());
+  const inpCustomVoice = document.getElementById("inpCustomVoice");
+  if (inpCustomVoice) {
+    inpCustomVoice.addEventListener("input", (e) => {
+      const val = e.target.value.trim();
+      if (val) {
+        state.voice = val;
+        saveDraft();
+        syncVoiceSelectionUi();
+      }
+    });
+  }
+  const btnSearchVoices = document.getElementById("btnSearchVoices");
+  if (btnSearchVoices) {
+    btnSearchVoices.addEventListener("click", () => searchVoiceLibrary(false));
+  }
+  const btnMoreVoices = document.getElementById("btnMoreVoices");
+  if (btnMoreVoices) {
+    btnMoreVoices.addEventListener("click", () => searchVoiceLibrary(true));
+  }
+  const inpVoiceSearch = document.getElementById("inpVoiceSearch");
+  if (inpVoiceSearch) {
+    inpVoiceSearch.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        searchVoiceLibrary(false);
+      }
+    });
+  }
 
   document.getElementById("rngVolume").addEventListener("input", (e) => {
     state.volume = Number(e.target.value);

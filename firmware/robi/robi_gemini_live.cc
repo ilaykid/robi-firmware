@@ -1031,6 +1031,33 @@ bool GeminiLiveProtocol::OpenAudioChannel() {
         }
     }
 
+    auto try_candidate = [&](const Candidate& c) -> ConnectResult {
+        std::string effective_voice = cfg.voice;
+        if (std::strstr(c.model, "2.5") != nullptr && !RobiConfig::IsClassicVoice(effective_voice)) {
+            ESP_LOGW(TAG, "Extended voice '%s' unsupported on %s; falling back to Puck",
+                     effective_voice.c_str(), c.model);
+            effective_voice = "Puck";
+        }
+        bool use_ext_vad = !g_model_minimal_setup[c.idx].load(std::memory_order_relaxed);
+        auto res = TryConnectModel(cfg.gemini_key, c.model, effective_voice, cfg.language,
+                                   use_ext_vad && c.with_lang, false, use_ext_vad);
+        if (res == ConnectResult::kSetupRejected && use_ext_vad && IsWifiOnlineWithIp()) {
+            // Model rejected extended VAD/languageCode — remember and retry immediately with minimal setup
+            g_model_minimal_setup[c.idx].store(true, std::memory_order_relaxed);
+            res = TryConnectModel(cfg.gemini_key, c.model, effective_voice, cfg.language, false,
+                                  false, false);
+        }
+        if (res == ConnectResult::kSetupRejected && !RobiConfig::IsClassicVoice(effective_voice) &&
+            IsWifiOnlineWithIp()) {
+            ESP_LOGW(TAG, "Voice '%s' rejected by %s; retrying with Puck",
+                     effective_voice.c_str(), c.model);
+            bool min_setup = g_model_minimal_setup[c.idx].load(std::memory_order_relaxed);
+            res = TryConnectModel(cfg.gemini_key, c.model, "Puck", cfg.language,
+                                  !min_setup && c.with_lang, false, !min_setup);
+        }
+        return res;
+    };
+
     int64_t now_us = esp_timer_get_time();
     bool tried_in_first_pass[3] = {false, false, false};
     bool network_failed = false;
@@ -1040,15 +1067,7 @@ bool GeminiLiveProtocol::OpenAudioChannel() {
             continue;
         }
         tried_in_first_pass[c.idx] = true;
-        bool use_ext_vad = !g_model_minimal_setup[c.idx].load(std::memory_order_relaxed);
-        auto res = TryConnectModel(cfg.gemini_key, c.model, cfg.voice, cfg.language,
-                                   use_ext_vad && c.with_lang, false, use_ext_vad);
-        if (res == ConnectResult::kSetupRejected && use_ext_vad && IsWifiOnlineWithIp()) {
-            // Model rejected extended VAD/languageCode — remember and retry immediately with minimal setup
-            g_model_minimal_setup[c.idx].store(true, std::memory_order_relaxed);
-            res = TryConnectModel(cfg.gemini_key, c.model, cfg.voice, cfg.language, false,
-                                  false, false);
-        }
+        auto res = try_candidate(c);
         if (res == ConnectResult::kConnected) {
             g_model_cooldown_until_us[c.idx].store(0, std::memory_order_relaxed);
             return true;
@@ -1058,9 +1077,7 @@ bool GeminiLiveProtocol::OpenAudioChannel() {
             // never burn 48s across 3 models or poison model cooldowns on a WiFi glitch!
             if (IsWifiOnlineWithIp()) {
                 vTaskDelay(pdMS_TO_TICKS(350));
-                bool retry_ext = !g_model_minimal_setup[c.idx].load(std::memory_order_relaxed);
-                if (TryConnectModel(cfg.gemini_key, c.model, cfg.voice, cfg.language,
-                                    retry_ext && c.with_lang, false, retry_ext) == ConnectResult::kConnected) {
+                if (try_candidate(c) == ConnectResult::kConnected) {
                     g_model_cooldown_until_us[c.idx].store(0, std::memory_order_relaxed);
                     return true;
                 }
@@ -1076,14 +1093,7 @@ bool GeminiLiveProtocol::OpenAudioChannel() {
         for (const auto& c : ordered) {
             if (tried_in_first_pass[c.idx]) continue;
             g_model_cooldown_until_us[c.idx].store(0, std::memory_order_relaxed);
-            bool use_ext_vad = !g_model_minimal_setup[c.idx].load(std::memory_order_relaxed);
-            auto res = TryConnectModel(cfg.gemini_key, c.model, cfg.voice, cfg.language,
-                                       use_ext_vad && c.with_lang, false, use_ext_vad);
-            if (res == ConnectResult::kSetupRejected && use_ext_vad && IsWifiOnlineWithIp()) {
-                g_model_minimal_setup[c.idx].store(true, std::memory_order_relaxed);
-                res = TryConnectModel(cfg.gemini_key, c.model, cfg.voice, cfg.language, false,
-                                      false, false);
-            }
+            auto res = try_candidate(c);
             if (res == ConnectResult::kConnected) {
                 return true;
             }

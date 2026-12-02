@@ -745,3 +745,110 @@ input:focus, select:focus, textarea:focus {
   padding: 10px 12px;
   margin: 8px 0 12px;
 }
+
+.voice-selected-bar {
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.voice-lib-box {
+  margin-top: 12px;
+  background: rgba(10, 17, 34, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+}
+.voice-lib-box summary {
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 0.92rem;
+  color: #67e8f9;
+}
+.voice-lib-hint {
+  margin: 8px 0 10px;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+.voice-lib-filters {
+  display: grid;
+  grid-template-columns: 1.5fr repeat(3, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+@media (max-width: 780px) {
+  .voice-lib-filters {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+@media (max-width: 480px) {
+  .voice-lib-filters {
+    grid-template-columns: 1fr;
+  }
+}
+.voice-lib-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+  max-height: 310px;
+  overflow-y: auto;
+}
+.voice-chip {
+  background: #0f172a;
+  border: 1px solid rgba(148, 163, 184, 0.26);
+  border-radius: var(--radius-sm);
+  padding: 10px 11px;
+  color: var(--text-main);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+}
+.voice-chip:hover {
+  border-color: #38bdf8;
+}
+.voice-chip.selected {
+  background: #102a43;
+  border-color: #22d3ee;
+}
+.voice-chip-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+.voice-chip-id {
+  font-size: 0.74rem;
+  color: #67e8f9;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.voice-chip-meta {
+  font-size: 0.75rem;
+  color: #cbd5e1;
+}
+.voice-chip-desc {
+  font-size: 0.77rem;
+  color: var(--text-muted);
+}
+.voice-chip-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 4px;
+}
+.voice-mini-btn {
+  background: #1e293b;
+  color: #f1f5f9;
+  border: 1px solid #475569;
+  border-radius: 8px;
+  padding: 4px 9px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.voice-mini-btn:hover {
+  background: #334155;
+}

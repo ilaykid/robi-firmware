@@ -5,6 +5,7 @@
 #include "robi_mdns.h"
 #include "robi_portal_html.h"
 #include "robi_sfx.h"
+#include "robi_utf8.h"
 
 #include "application.h"
 #include "audio_codec.h"
@@ -472,6 +473,186 @@ esp_err_t HandleControlPost(httpd_req_t* req) {
     return httpd_resp_send(req, ok, std::strlen(ok));
 }
 
+int HexVal(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+std::string UrlDecode(const std::string& in) {
+    std::string out;
+    out.reserve(in.size());
+    for (size_t i = 0; i < in.size(); ++i) {
+        if (in[i] == '+') {
+            out.push_back(' ');
+        } else if (in[i] == '%' && i + 2 < in.size()) {
+            int hi = HexVal(in[i + 1]);
+            int lo = HexVal(in[i + 2]);
+            if (hi >= 0 && lo >= 0) {
+                out.push_back(static_cast<char>((hi << 4) | lo));
+                i += 2;
+                continue;
+            }
+            out.push_back(in[i]);
+        } else {
+            out.push_back(in[i]);
+        }
+    }
+    return out;
+}
+
+std::string UrlEncode(const std::string& in) {
+    static const char kHex[] = "0123456789ABCDEF";
+    std::string out;
+    out.reserve(in.size() * 2);
+    for (unsigned char c : in) {
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~') {
+            out.push_back(static_cast<char>(c));
+        } else {
+            out.push_back('%');
+            out.push_back(kHex[(c >> 4) & 0x0F]);
+            out.push_back(kHex[c & 0x0F]);
+        }
+    }
+    return out;
+}
+
+const char* GetJsonStr2(const cJSON* obj, const char* k1, const char* k2) {
+    const cJSON* it = cJSON_GetObjectItemCaseSensitive(obj, k1);
+    if (!cJSON_IsString(it) && k2 != nullptr) {
+        it = cJSON_GetObjectItemCaseSensitive(obj, k2);
+    }
+    return (cJSON_IsString(it) && it->valuestring != nullptr) ? it->valuestring : "";
+}
+
+esp_err_t HandleVoicesGet(httpd_req_t* req) {
+    if (!VerifyCsrfHeader(req)) {
+        return ESP_FAIL;
+    }
+    auto cfg = RobiConfig::GetInstance().Get();
+    if (cfg.gemini_key.empty()) {
+        httpd_resp_set_status(req, "400 Bad Request");
+        httpd_resp_set_type(req, "application/json; charset=utf-8");
+        const char* err = "{\"error\":\"no_api_key\"}";
+        return httpd_resp_send(req, err, std::strlen(err));
+    }
+
+    char query_buf[512] = {};
+    auto read_q = [&](const char* key, size_t max_len) -> std::string {
+        if (query_buf[0] == '\0') return {};
+        char val[320] = {};
+        if (httpd_query_key_value(query_buf, key, val, sizeof(val)) != ESP_OK) return {};
+        std::string dec = robi::Utf8SafeTruncate(UrlDecode(val), max_len);
+        return dec;
+    };
+    if (httpd_req_get_url_query_str(req, query_buf, sizeof(query_buf)) != ESP_OK) {
+        query_buf[0] = '\0';
+    }
+
+    std::string q = read_q("q", 64);
+    std::string lang = read_q("lang", 24);
+    std::string gender = read_q("gender", 16);
+    std::string pitch = read_q("pitch", 16);
+    std::string context = read_q("context", 32);
+    std::string page_token = read_q("page_token", 256);
+
+    std::string url = "https://generativelanguage.googleapis.com/v1beta/voices?type=prebuilt&page_size=20";
+    if (!q.empty()) url += "&search=" + UrlEncode(q);
+    if (!lang.empty()) url += "&language_code=" + UrlEncode(lang);
+    if (!gender.empty()) url += "&gender=" + UrlEncode(gender);
+    if (!pitch.empty()) url += "&pitch=" + UrlEncode(pitch);
+    if (!context.empty()) url += "&context=" + UrlEncode(context);
+    if (!page_token.empty()) url += "&page_token=" + UrlEncode(page_token);
+
+    auto network = Board::GetInstance().GetNetwork();
+    auto http = network ? network->CreateHttp(0) : nullptr;
+    if (!http) {
+        httpd_resp_set_status(req, "503 Service Unavailable");
+        httpd_resp_set_type(req, "application/json; charset=utf-8");
+        const char* err = "{\"error\":\"network_unavailable\"}";
+        return httpd_resp_send(req, err, std::strlen(err));
+    }
+
+    http->SetHeader("x-goog-api-key", cfg.gemini_key);
+    int status_code = -1;
+    std::string raw;
+    if (http->Open("GET", url)) {
+        auto sc = http->GetStatusCode();
+        status_code = sc ? *sc : -1;
+        if (status_code == 200) {
+            raw = http->ReadAll();
+        }
+        http->Close();
+    }
+
+    if (status_code != 200 || raw.empty()) {
+        cJSON* er = cJSON_CreateObject();
+        cJSON_AddStringToObject(er, "error", "upstream_failed");
+        cJSON_AddNumberToObject(er, "status", status_code);
+        char* ep = cJSON_PrintUnformatted(er);
+        std::string eout = ep ? ep : "{\"error\":\"upstream_failed\"}";
+        if (ep) cJSON_free(ep);
+        cJSON_Delete(er);
+        httpd_resp_set_status(req, "502 Bad Gateway");
+        httpd_resp_set_type(req, "application/json; charset=utf-8");
+        return httpd_resp_send(req, eout.data(), eout.size());
+    }
+
+    cJSON* up = cJSON_ParseWithLength(raw.data(), raw.size());
+    if (!up) {
+        httpd_resp_set_status(req, "502 Bad Gateway");
+        httpd_resp_set_type(req, "application/json; charset=utf-8");
+        const char* err = "{\"error\":\"invalid_upstream_json\"}";
+        return httpd_resp_send(req, err, std::strlen(err));
+    }
+
+    cJSON* out_root = cJSON_CreateObject();
+    cJSON* out_voices = cJSON_CreateArray();
+    const cJSON* up_voices = cJSON_GetObjectItemCaseSensitive(up, "voices");
+    if (cJSON_IsArray(up_voices)) {
+        int count = 0;
+        const cJSON* v = nullptr;
+        cJSON_ArrayForEach(v, up_voices) {
+            if (count >= 25) break;
+            if (!cJSON_IsObject(v)) continue;
+            std::string vid = GetJsonStr2(v, "id", "name");
+            if (vid.rfind("voices/", 0) == 0) {
+                vid = vid.substr(7);
+            }
+            if (!RobiConfig::IsValidVoice(vid)) continue;
+
+            std::string dname = GetJsonStr2(v, "display_name", "displayName");
+            if (dname.empty()) dname = vid;
+
+            cJSON* item = cJSON_CreateObject();
+            cJSON_AddStringToObject(item, "id", vid.c_str());
+            cJSON_AddStringToObject(item, "name", robi::Utf8SafeTruncate(dname, 64).c_str());
+            cJSON_AddStringToObject(item, "lang", GetJsonStr2(v, "language_code", "languageCode"));
+            cJSON_AddStringToObject(item, "accent", GetJsonStr2(v, "accent", nullptr));
+            cJSON_AddStringToObject(item, "gender", GetJsonStr2(v, "gender", nullptr));
+            cJSON_AddStringToObject(item, "pitch", GetJsonStr2(v, "pitch", nullptr));
+            cJSON_AddStringToObject(
+                item, "desc", robi::Utf8SafeTruncate(GetJsonStr2(v, "description", nullptr), 110).c_str());
+            cJSON_AddItemToArray(out_voices, item);
+            ++count;
+        }
+    }
+    cJSON_AddItemToObject(out_root, "voices", out_voices);
+    const char* npt = GetJsonStr2(up, "next_page_token", "nextPageToken");
+    cJSON_AddStringToObject(out_root, "next_page_token", npt);
+    cJSON_Delete(up);
+
+    char* printed = cJSON_PrintUnformatted(out_root);
+    std::string out_json = printed ? printed : "{\"voices\":[],\"next_page_token\":\"\"}";
+    if (printed) cJSON_free(printed);
+    cJSON_Delete(out_root);
+
+    httpd_resp_set_type(req, "application/json; charset=utf-8");
+    return httpd_resp_send(req, out_json.data(), out_json.size());
+}
+
 }  // namespace
 
 RobiHttpPortal& RobiHttpPortal::GetInstance() {
@@ -487,12 +668,12 @@ void RobiHttpPortal::Start() {
 
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = 80;
-    config.max_uri_handlers = 10;
+    config.max_uri_handlers = 12;
     config.max_open_sockets = 4;
     config.backlog_conn = 4;
     config.recv_wait_timeout = 5;
     config.send_wait_timeout = 5;
-    config.stack_size = 8192;
+    config.stack_size = 12288;
     config.lru_purge_enable = true;
 
     if (httpd_start(&server_, &config) == ESP_OK) {
@@ -502,6 +683,7 @@ void RobiHttpPortal::Start() {
             {"/api/config", HTTP_GET, HandleConfigGet, nullptr},
             {"/api/config", HTTP_POST, HandleConfigPost, nullptr},
             {"/api/status", HTTP_GET, HandleStatusGet, nullptr},
+            {"/api/voices", HTTP_GET, HandleVoicesGet, nullptr},
             {"/api/memory/clear", HTTP_POST, HandleMemoryClearPost, nullptr},
             {"/api/control", HTTP_POST, HandleControlPost, nullptr},
         };

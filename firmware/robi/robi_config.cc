@@ -285,14 +285,7 @@ bool IsValidFaceStyle(const std::string& s) {
 }
 
 bool IsValidVoice(const std::string& v) {
-    static const char* const kVoices[] = {
-        "Puck", "Fenrir", "Zephyr", "Leda", "Aoede", "Kore",
-        "Charon", "Achird", "Finn", "Sadachbia", "Orus", "Sulafat",
-    };
-    for (const char* allowed : kVoices) {
-        if (v == allowed) return true;
-    }
-    return false;
+    return RobiConfig::IsValidVoice(v);
 }
 
 bool IsValidPreferredModel(const std::string& m) {
@@ -326,6 +319,32 @@ std::vector<RobiActivity> DefaultActivitiesForKid(const std::string& language) {
 RobiConfig& RobiConfig::GetInstance() {
     static RobiConfig instance;
     return instance;
+}
+
+bool RobiConfig::IsClassicVoice(const std::string& v) {
+    static const char* const kClassicVoices[] = {
+        "Zephyr", "Puck", "Charon", "Kore", "Fenrir", "Leda",
+        "Orus", "Aoede", "Callirrhoe", "Autonoe", "Enceladus", "Iapetus",
+        "Umbriel", "Algieba", "Despina", "Erinome", "Algenib", "Rasalgethi",
+        "Laomedeia", "Achernar", "Alnilam", "Schedar", "Gacrux", "Pulcherrima",
+        "Achird", "Zubenelgenubi", "Vindemiatrix", "Sadachbia", "Sadaltager", "Sulafat",
+        "Finn",
+    };
+    for (const char* c : kClassicVoices) {
+        if (v == c) return true;
+    }
+    return false;
+}
+
+bool RobiConfig::IsValidVoice(const std::string& v) {
+    if (v.empty() || v.size() > 64) return false;
+    if (v.find("..") != std::string::npos) return false;
+    for (unsigned char ch : v) {
+        bool ok = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+                  (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' || ch == '.';
+        if (!ok) return false;
+    }
+    return true;
 }
 
 uint32_t RobiConfig::ParseHexColor(const std::string& s, uint32_t fallback) {
