@@ -296,9 +296,8 @@ bool IsValidVoice(const std::string& v) {
 }
 
 bool IsValidPreferredModel(const std::string& m) {
-    return m == "auto" || m == "gemini-3.8-live" ||
-           m == "gemini-2.5-flash-native-audio-preview-12-2025" ||
-           m == "gemini-2.0-flash-live-001";
+    return m == "auto" || m == "gemini-4-live" || m == "gemini-3.8-live" ||
+           m == "gemini-2.5-flash-native-audio-preview-12-2025";
 }
 
 bool IsValidPersonaMode(const std::string& pm) {
@@ -1096,9 +1095,9 @@ void RobiConfig::ClearMemoryNotes() {
 
 void RobiConfig::LoadUsageFromNvsLocked() {
     static const char* const kKnownModels[3] = {
+        "gemini-4-live",
         "gemini-3.8-live",
         "gemini-2.5-flash-native-audio-preview-12-2025",
-        "gemini-2.0-flash-live-001",
     };
     model_usage_.clear();
     for (const char* m : kKnownModels) {

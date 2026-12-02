@@ -213,9 +213,9 @@ esp_err_t HandleStatusGet(httpd_req_t* req) {
     cJSON_AddStringToObject(root, "last_model", last_model.c_str());
 
     static const char* const kModelIds[3] = {
+        "gemini-4-live",
         "gemini-3.8-live",
         "gemini-2.5-flash-native-audio-preview-12-2025",
-        "gemini-2.0-flash-live-001",
     };
     auto usage_vec = RobiConfig::GetInstance().GetModelUsage();
     cJSON* models_arr = cJSON_CreateArray();

@@ -88,10 +88,10 @@ button{cursor:pointer;border:none;border-radius:12px;padding:11px 16px;font-weig
     </select>
     <label>מודל Gemini Live מועדף</label>
     <select id="preferredModel">
-      <option value="auto">אוטומטי חכם — Gemini 3.8 Live ראשי + גיבוי אוטומטי (מומלץ!)</option>
-      <option value="gemini-3.8-live">Gemini 3.8 Live — הדור החדש עם עברית מובנית (he-IL)</option>
-      <option value="gemini-2.5-flash-native-audio-preview-12-2025">Gemini 2.5 Flash Native Audio — מהיר ויציב</option>
-      <option value="gemini-2.0-flash-live-001">Gemini 2.0 Flash Live — מודל גיבוי קלאסי</option>
+      <option value="auto">אוטומטי חכם — Gemini 4 Live ראשי + גיבוי אוטומטי (מומלץ!)</option>
+      <option value="gemini-4-live">Gemini 4 Live — הדור החדש, תגובה מהירה פי 3 (~0.39 שנ')</option>
+      <option value="gemini-3.8-live">Gemini 3.8 Live — יציב ומוכח עם עברית מובנית (he-IL)</option>
+      <option value="gemini-2.5-flash-native-audio-preview-12-2025">Gemini 2.5 Flash Native Audio — מודל גיבוי מהיר (1M TPM)</option>
     </select>
     <label>הקול של רובי</label>
     <select id="voice">
@@ -399,9 +399,9 @@ function renderModelsAndQuota(st){
     </div>`;
 
   const META={
-    'gemini-3.8-live':{title:'Gemini 3.8 Live',desc:'הדור החדש — עברית מובנית ברמת הפרוטוקול (he-IL)'},
-    'gemini-2.5-flash-native-audio-preview-12-2025':{title:'Gemini 2.5 Flash Native Audio',desc:'מודל אודיו ילידי מהיר ויציב'},
-    'gemini-2.0-flash-live-001':{title:'Gemini 2.0 Flash Live',desc:'מודל גיבוי רב-תכליתי יציב'}
+    'gemini-4-live':{title:'Gemini 4 Live',desc:'הדור החדש — תגובה מהירה במיוחד (~0.39 שנ\') וכלים משופרים'},
+    'gemini-3.8-live':{title:'Gemini 3.8 Live',desc:'מודל גיבוי ראשון — יציב ומוכח עם עברית מובנית (he-IL)'},
+    'gemini-2.5-flash-native-audio-preview-12-2025':{title:'Gemini 2.5 Flash Native Audio',desc:'מודל גיבוי שני — אודיו ילידי מהיר'}
   };
   const models=st.models||[];
   document.getElementById('modelsList').innerHTML=models.map(m=>{
