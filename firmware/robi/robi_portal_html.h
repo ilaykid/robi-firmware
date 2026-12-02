@@ -516,6 +516,7 @@ function onVoiceInputType(){
 async function saveAndTestVoice(){
   const ok=await saveAll();
   if(ok===false)return;
+  await new Promise(res=>setTimeout(res,400));
   const lang=document.getElementById('language').value||'he-IL';
   const msg=lang==='en-US'
     ?'[Voice check: greet the user cheerfully in one short sentence using your new voice!]'
@@ -591,7 +592,7 @@ async function saveAll(){
   };
   try{
     const r=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json','X-Robi-Token':'1'},body:JSON.stringify(payload)});
-    if(!r.ok)throw new Error('שגיאה בשמירה');
+    if(!r.ok){const et=await r.text().catch(()=>'');throw new Error(et||('HTTP '+r.status));}
     document.getElementById('geminiKey').value='';
     showToast('ההגדרות נשמרו והוחלו על רובי!');
     loadAll();

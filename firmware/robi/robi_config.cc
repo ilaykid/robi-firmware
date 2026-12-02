@@ -2,6 +2,7 @@
 #include "robi_utf8.h"
 
 #include <cJSON.h>
+#include <esp_err.h>
 #include <esp_event.h>
 #include <esp_flash.h>
 #include <esp_log.h>
@@ -701,12 +702,43 @@ bool RobiConfig::SaveConfigToNvsLocked(const std::string& serialized) {
     nvs_handle_t h = 0;
     esp_err_t err = nvs_open(kNvsNsCfg, NVS_READWRITE, &h);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "nvs_open(%s) failed: %d", kNvsNsCfg, err);
+        ESP_LOGE(TAG, "nvs_open(%s) failed: %s (0x%x)", kNvsNsCfg, esp_err_to_name(err), err);
         return false;
     }
-    err = nvs_set_blob(h, kNvsKeyJson, serialized.data(), serialized.size());
-    if (err == ESP_OK) {
-        err = nvs_commit(h);
+
+    auto write_and_commit = [&]() -> esp_err_t {
+        esp_err_t e = nvs_set_blob(h, kNvsKeyJson, serialized.data(), serialized.size());
+        if (e == ESP_OK) {
+            e = nvs_commit(h);
+        }
+        return e;
+    };
+
+    err = write_and_commit();
+    if (err == ESP_ERR_NVS_NOT_ENOUGH_SPACE || err == ESP_ERR_NVS_PAGE_FULL) {
+        ESP_LOGW(TAG, "NVS tight (%s) saving cfg (%u B); reclaiming disposable dialogue/legacy keys",
+                 esp_err_to_name(err), static_cast<unsigned>(serialized.size()));
+        s_dlg_dirty = false;
+        nvs_handle_t mh = 0;
+        if (nvs_open(kNvsNsMem, NVS_READWRITE, &mh) == ESP_OK) {
+            nvs_erase_key(mh, kNvsKeyScopedDlgJson);
+            nvs_erase_key(mh, kNvsKeyDlgJson);
+            nvs_erase_key(mh, kNvsKeyMemJson);
+            nvs_commit(mh);
+            nvs_close(mh);
+        }
+        err = write_and_commit();
+        if (err == ESP_ERR_NVS_NOT_ENOUGH_SPACE || err == ESP_ERR_NVS_PAGE_FULL) {
+            // Erasing the old cfg blob first avoids needing 2x blob pages simultaneously during overwrite
+            nvs_erase_key(h, kNvsKeyJson);
+            nvs_commit(h);
+            err = write_and_commit();
+        }
+    }
+
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "SaveConfigToNvs failed (%u B): %s (0x%x)",
+                 static_cast<unsigned>(serialized.size()), esp_err_to_name(err), err);
     }
     nvs_close(h);
     return err == ESP_OK;
@@ -745,6 +777,7 @@ bool RobiConfig::UpdateFromJson(const std::string& json_str, bool from_flash_sec
         }
         std::string clean = SerializeLocked(false);
         if (!SaveConfigToNvsLocked(clean)) {
+            data_ = before;
             err_out = "Failed to write NVS";
             return false;
         }
@@ -1001,10 +1034,13 @@ void RobiConfig::FlushNvsFromInternalStack() {
             for (const auto& kv : scoped_dialogue_) {
                 if (kv.second.empty()) continue;
                 cJSON* darr = cJSON_CreateArray();
-                for (const auto& turn : kv.second) {
+                size_t start_idx = kv.second.size() > 4 ? (kv.second.size() - 4) : 0;
+                for (size_t i = start_idx; i < kv.second.size(); ++i) {
+                    const auto& turn = kv.second[i];
                     cJSON* item = cJSON_CreateObject();
                     cJSON_AddStringToObject(item, "r", turn.first.c_str());
-                    cJSON_AddStringToObject(item, "t", turn.second.c_str());
+                    cJSON_AddStringToObject(
+                        item, "t", robi::Utf8SafeTruncate(turn.second, 150).c_str());
                     cJSON_AddItemToArray(darr, item);
                 }
                 cJSON_AddItemToObject(dobj, kv.first.c_str(), darr);
@@ -1013,6 +1049,9 @@ void RobiConfig::FlushNvsFromInternalStack() {
             dlg_raw = printed ? printed : "{}";
             if (printed) cJSON_free(printed);
             cJSON_Delete(dobj);
+            if (dlg_raw.size() > 1400) {
+                dlg_raw.clear();
+            }
         }
         if (s_usage_dirty) {
             s_usage_dirty = false;
@@ -1039,18 +1078,35 @@ void RobiConfig::FlushNvsFromInternalStack() {
     if (mem_raw.empty() && dlg_raw.empty() && usage_raw.empty()) return;
 
     nvs_handle_t h = 0;
-    if (nvs_open(kNvsNsMem, NVS_READWRITE, &h) == ESP_OK) {
+    esp_err_t open_err = nvs_open(kNvsNsMem, NVS_READWRITE, &h);
+    if (open_err == ESP_OK) {
         if (!mem_raw.empty()) {
-            nvs_set_blob(h, kNvsKeyScopedMemJson, mem_raw.data(), mem_raw.size());
+            esp_err_t me = nvs_set_blob(h, kNvsKeyScopedMemJson, mem_raw.data(), mem_raw.size());
+            if (me != ESP_OK) {
+                ESP_LOGW(TAG, "nvs_set_blob(%s) failed: %s", kNvsKeyScopedMemJson, esp_err_to_name(me));
+            }
+            nvs_erase_key(h, kNvsKeyMemJson);
+            nvs_erase_key(h, kNvsKeyDlgJson);
         }
         if (!dlg_raw.empty()) {
-            nvs_set_blob(h, kNvsKeyScopedDlgJson, dlg_raw.data(), dlg_raw.size());
+            esp_err_t de = nvs_set_blob(h, kNvsKeyScopedDlgJson, dlg_raw.data(), dlg_raw.size());
+            if (de != ESP_OK) {
+                ESP_LOGW(TAG, "nvs_set_blob(%s) failed: %s", kNvsKeyScopedDlgJson, esp_err_to_name(de));
+            }
         }
         if (!usage_raw.empty()) {
-            nvs_set_blob(h, kNvsKeyUsageJson, usage_raw.data(), usage_raw.size());
+            esp_err_t ue = nvs_set_blob(h, kNvsKeyUsageJson, usage_raw.data(), usage_raw.size());
+            if (ue != ESP_OK) {
+                ESP_LOGW(TAG, "nvs_set_blob(%s) failed: %s", kNvsKeyUsageJson, esp_err_to_name(ue));
+            }
         }
-        nvs_commit(h);
+        esp_err_t ce = nvs_commit(h);
+        if (ce != ESP_OK) {
+            ESP_LOGW(TAG, "nvs_commit(%s) failed: %s", kNvsNsMem, esp_err_to_name(ce));
+        }
         nvs_close(h);
+    } else {
+        ESP_LOGW(TAG, "nvs_open(%s) failed: %s", kNvsNsMem, esp_err_to_name(open_err));
     }
 }
 
