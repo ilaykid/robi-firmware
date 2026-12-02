@@ -331,8 +331,20 @@ bool RobiConfig::IsClassicVoice(const std::string& v) {
         "Achird", "Zubenelgenubi", "Vindemiatrix", "Sadachbia", "Sadaltager", "Sulafat",
         "Finn",
     };
+    auto eq_ci = [](const std::string& a, const char* b) {
+        size_t n = std::strlen(b);
+        if (a.size() != n) return false;
+        for (size_t i = 0; i < n; ++i) {
+            unsigned char ca = static_cast<unsigned char>(a[i]);
+            unsigned char cb = static_cast<unsigned char>(b[i]);
+            if (ca >= 'A' && ca <= 'Z') ca += 32;
+            if (cb >= 'A' && cb <= 'Z') cb += 32;
+            if (ca != cb) return false;
+        }
+        return true;
+    };
     for (const char* c : kClassicVoices) {
-        if (v == c) return true;
+        if (eq_ci(v, c)) return true;
     }
     return false;
 }

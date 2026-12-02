@@ -268,13 +268,20 @@ async function verifyGeminiKey() {
 }
 
 // ---------- Step 2: Voice Selection, Extended Library & Browser Live TTS Sample ----------
+const STUDIO_VOICE_SET = new Set([
+  "zephyr", "puck", "charon", "kore", "fenrir", "leda", "orus", "aoede",
+  "callirrhoe", "autonoe", "enceladus", "iapetus", "umbriel", "algieba",
+  "despina", "erinome", "algenib", "rasalgethi", "laomedeia", "achernar",
+  "alnilam", "schedar", "gacrux", "pulcherrima", "achird", "zubenelgenubi",
+  "vindemiatrix", "sadachbia", "sadaltager", "sulafat", "finn",
+]);
 let voiceLibNextToken = "";
 let voiceLibItems = [];
 
 function syncVoiceSelectionUi() {
   const inp = document.getElementById("inpCustomVoice");
   if (inp && inp.value !== state.voice) inp.value = state.voice;
-  document.querySelectorAll("#voiceGrid .voice-card").forEach((c) => {
+  document.querySelectorAll("#voiceGrid .voice-card, #studioVoiceGrid .voice-card").forEach((c) => {
     const isSel = c.dataset.vid === state.voice;
     c.classList.toggle("selected", isSel);
     const tick = c.querySelector(".v-tick");
@@ -293,11 +300,10 @@ function selectVoice(voiceId) {
   syncVoiceSelectionUi();
 }
 
-function renderVoices() {
-  const d = dict();
-  const grid = document.getElementById("voiceGrid");
+function appendVoiceCards(grid, list) {
+  if (!grid) return;
   grid.innerHTML = "";
-  for (const v of d.voices) {
+  for (const v of list || []) {
     const card = document.createElement("div");
     card.dataset.vid = v.id;
     card.className = "voice-card" + (state.voice === v.id ? " selected" : "");
@@ -311,6 +317,12 @@ function renderVoices() {
     card.addEventListener("click", () => selectVoice(v.id));
     grid.appendChild(card);
   }
+}
+
+function renderVoices() {
+  const d = dict();
+  appendVoiceCards(document.getElementById("voiceGrid"), d.voices);
+  appendVoiceCards(document.getElementById("studioVoiceGrid"), d.studioVoices);
   syncVoiceSelectionUi();
 }
 
@@ -326,12 +338,23 @@ function renderVoiceLibrary() {
 
     const head = document.createElement("div");
     head.className = "voice-chip-head";
+    const titleWrap = document.createElement("span");
+    titleWrap.style.display = "inline-flex";
+    titleWrap.style.alignItems = "center";
+    titleWrap.style.gap = "6px";
     const title = document.createElement("strong");
     title.textContent = v.name || v.id;
+    titleWrap.appendChild(title);
+    if (v.isStudio) {
+      const sb = document.createElement("span");
+      sb.className = "voice-chip-id";
+      sb.textContent = d.s2StudioBadge || "⭐ Studio";
+      titleWrap.appendChild(sb);
+    }
     const vidSpan = document.createElement("span");
     vidSpan.className = "voice-chip-id";
     vidSpan.textContent = v.id;
-    head.append(title, vidSpan);
+    head.append(titleWrap, vidSpan);
     chip.appendChild(head);
 
     const meta = [v.lang, v.accent, v.gender, v.pitch].filter(Boolean).join(" · ");
@@ -424,10 +447,12 @@ async function searchVoiceLibrary(append = false) {
           gender: v.gender || "",
           pitch: v.pitch || "",
           desc: v.description || "",
+          isStudio: STUDIO_VOICE_SET.has(id.toLowerCase()),
         };
       })
       .filter((v) => v.id);
 
+    mapped.sort((a, b) => Number(b.isStudio) - Number(a.isStudio));
     voiceLibItems = append ? voiceLibItems.concat(mapped) : mapped;
     voiceLibNextToken = data.next_page_token || data.nextPageToken || "";
     if (moreBtn) moreBtn.style.display = voiceLibNextToken ? "block" : "none";
