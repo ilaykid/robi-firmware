@@ -126,6 +126,8 @@ public:
     void SetAudioBusyProvider(std::function<bool()> cb);
 
     static uint32_t ParseHexColor(const std::string& s, uint32_t fallback = 0x0284C7);
+    static bool IsValidVoice(const std::string& voice);
+    static bool IsClassicVoice(const std::string& voice);
 
 private:
     RobiConfig() = default;

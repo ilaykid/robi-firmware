@@ -153,10 +153,46 @@
           <div class="field">
             <label data-i18n="s2VoiceLabel">Choose HeyRobi's Voice</label>
             <div id="voiceGrid" class="voice-grid"></div>
-            <button type="button" id="btnPlayVoice" class="btn btn-accent" data-i18n="btnPlayVoice">
-              🔊 Play Live Voice Sample (with Lip-Sync!)
-            </button>
+            <div class="voice-selected-bar">
+              <div style="flex:1;min-width:190px;">
+                <label for="inpCustomVoice" data-i18n="s2CustomVoiceLabel" style="margin-bottom:4px;">Active / Custom Voice ID (2,000+ Google Voices)</label>
+                <input type="text" id="inpCustomVoice" class="ltr-input" maxlength="64" placeholder="Puck or any Google prebuilt voice ID" data-i18n-placeholder="s2CustomVoicePlaceholder" />
+              </div>
+              <button type="button" id="btnPlayVoice" class="btn btn-secondary" data-i18n="btnPlayVoice">
+                🔊 Play Live Voice Sample (with Lip-Sync!)
+              </button>
+            </div>
             <div id="voiceStatus" class="status-msg"></div>
+
+            <details id="voiceLibraryPanel" class="voice-lib-box">
+              <summary data-i18n="s2LibSummary">🌐 Browse Full Google Voice Library (2,000+ voices)</summary>
+              <p class="voice-lib-hint" data-i18n="s2LibHint">Requires your Gemini API key from Step 1. Leave language on All to browse every voice (Gemini 4 Live speaks Hebrew and English fluently with any voice).</p>
+              <div class="voice-lib-filters">
+                <input type="text" id="inpVoiceSearch" placeholder="Search name or trait (e.g. warm, narrator)..." data-i18n-placeholder="s2LibSearchPlaceholder" />
+                <select id="selVoiceLang" aria-label="Voice language filter">
+                  <option value="" data-i18n="s2LibLangAll">All languages (Recommended)</option>
+                  <option value="he-IL" data-i18n="s2LibLangHe">Hebrew (he-IL)</option>
+                  <option value="en-US" data-i18n="s2LibLangEnUs">English US (en-US)</option>
+                  <option value="en-GB" data-i18n="s2LibLangEnGb">English UK (en-GB)</option>
+                </select>
+                <select id="selVoiceGender" aria-label="Voice gender filter">
+                  <option value="" data-i18n="s2LibGenderAll">All genders</option>
+                  <option value="female" data-i18n="s2LibGenderFemale">Female</option>
+                  <option value="male" data-i18n="s2LibGenderMale">Male</option>
+                  <option value="neutral" data-i18n="s2LibGenderNeutral">Neutral</option>
+                </select>
+                <select id="selVoicePitch" aria-label="Voice pitch filter">
+                  <option value="" data-i18n="s2LibPitchAll">All pitches</option>
+                  <option value="high" data-i18n="s2LibPitchHigh">High pitch</option>
+                  <option value="medium" data-i18n="s2LibPitchMedium">Medium pitch</option>
+                  <option value="low" data-i18n="s2LibPitchLow">Low pitch</option>
+                </select>
+                <button type="button" id="btnSearchVoices" class="btn btn-secondary" data-i18n="btnSearchVoices">🔍 Search Voices</button>
+              </div>
+              <div id="voiceLibStatus" class="status-msg"></div>
+              <div id="voiceLibGrid" class="voice-lib-grid"></div>
+              <button type="button" id="btnMoreVoices" class="btn btn-secondary" style="display:none;width:100%;margin-top:10px;" data-i18n="btnMoreVoices">Load more voices...</button>
+            </details>
           </div>
 
           <div class="pane-nav">

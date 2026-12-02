@@ -53,6 +53,13 @@ button{cursor:pointer;border:none;border-radius:12px;padding:11px 16px;font-weig
 .m-head{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px}
 .m-badge{font-size:.76rem;padding:3px 9px;border-radius:99px;font-weight:600}
 .m-stats{display:flex;flex-wrap:wrap;gap:10px;font-size:.81rem;color:#94a3b8}
+.vl-box{background:#091022;border:1px solid #223357;border-radius:13px;padding:12px;margin-top:10px}
+.vl-box summary{cursor:pointer;font-weight:600;color:var(--cyan);font-size:.92rem}
+.vl-filters{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+@media(max-width:520px){.vl-filters{grid-template-columns:1fr}}
+.vl-list{display:grid;grid-template-columns:1fr;gap:7px;margin-top:10px;max-height:280px;overflow-y:auto}
+.vl-item{background:#0d162c;border:1px solid #223357;border-radius:10px;padding:9px 11px;cursor:pointer;text-align:right;color:var(--txt);width:100%;font-weight:400}
+.vl-item.sel{border-color:var(--cyan);background:#0f213d}
 </style>
 </head>
 <body>
@@ -94,7 +101,7 @@ button{cursor:pointer;border:none;border-radius:12px;padding:11px 16px;font-weig
       <option value="gemini-2.5-flash-native-audio-preview-12-2025">Gemini 2.5 Flash Native Audio — מודל גיבוי מהיר (1M TPM)</option>
     </select>
     <label>הקול של רובי</label>
-    <select id="voice">
+    <select id="voice" onchange="onVoiceSelectChange()">
       <option value="Puck">Puck — שובב, אנרגטי וזורם (מומלץ!)</option>
       <option value="Fenrir">Fenrir — הרפתקני, חם ועמוק</option>
       <option value="Zephyr">Zephyr — רגוע, נעים וידידותי</option>
@@ -103,7 +110,46 @@ button{cursor:pointer;border:none;border-radius:12px;padding:11px 16px;font-weig
       <option value="Kore">Kore — בהירה, סקרנית ונעימה</option>
       <option value="Charon">Charon — חכם, שקול ומסתורי</option>
       <option value="Achird">Achird — צעיר, סקרן ונלהב</option>
+      <option value="Finn">Finn — טבעי, ידידותי ונעים</option>
+      <option value="Sadachbia">Sadachbia — ערני ומלא שמחת חיים</option>
+      <option value="Orus">Orus — יציב וברור</option>
+      <option value="Sulafat">Sulafat — חם ורך</option>
     </select>
+    <label>מזהה קול פעיל / מותאם (מתוך 2,000+ קולות Google)</label>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <input type="text" id="voiceIdInput" dir="ltr" style="flex:1;min-width:160px" placeholder="למשל Puck או מזהה קול מותאם" oninput="onVoiceInputType()">
+      <button type="button" class="btn-sec" onclick="saveAndTestVoice()">🔊 שמור ובדוק על רובי</button>
+    </div>
+    <details id="voiceLibBox" class="vl-box">
+      <summary>🌐 דפדפן 2,000+ קולות של Google (חיפוש וסינון חי)</summary>
+      <div class="vl-filters">
+        <input type="text" id="vlSearch" placeholder="חיפוש לפי שם או אופי (למשל warm, narrator)">
+        <select id="vlLang">
+          <option value="">כל השפות (מומלץ ל-Gemini 4 Live)</option>
+          <option value="he-IL">עברית (he-IL)</option>
+          <option value="en-US">אנגלית ארה"ב (en-US)</option>
+          <option value="en-GB">אנגלית בריטניה (en-GB)</option>
+        </select>
+        <select id="vlGender">
+          <option value="">כל המגדרים</option>
+          <option value="female">נשי (female)</option>
+          <option value="male">גברי (male)</option>
+          <option value="neutral">ניטרלי (neutral)</option>
+        </select>
+        <select id="vlPitch">
+          <option value="">כל גובהי הקול</option>
+          <option value="high">גבוה (high)</option>
+          <option value="medium">בינוני (medium)</option>
+          <option value="low">נמוך (low)</option>
+        </select>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;margin-top:9px;flex-wrap:wrap">
+        <button type="button" class="btn-sec" id="vlSearchBtn" onclick="searchPortalVoices(false)">🔍 חפש קולות</button>
+        <span id="vlStatus" style="font-size:.82rem;color:var(--muted)"></span>
+      </div>
+      <div id="vlResults" class="vl-list"></div>
+      <button type="button" class="btn-sec" id="vlMoreBtn" style="display:none;margin-top:8px;width:100%" onclick="searchPortalVoices(true)">טען עוד קולות...</button>
+    </details>
   </div>
 
   <div class="card">
@@ -442,14 +488,98 @@ function toggleKidsVis(){
   if(kc)kc.style.display=(pm==='assistant')?'none':'block';
 }
 
+function syncVoiceControls(v){
+  const val=(v||'Puck').trim()||'Puck';
+  const sel=document.getElementById('voice');
+  let found=false;
+  for(const o of sel.options){if(o.value===val){found=true;break;}}
+  if(!found){
+    const opt=document.createElement('option');
+    opt.value=val;opt.textContent=val+' (קול מספריית Google)';
+    sel.appendChild(opt);
+  }
+  sel.value=val;
+  const inp=document.getElementById('voiceIdInput');
+  if(inp)inp.value=val;
+  document.querySelectorAll('#vlResults .vl-item').forEach(el=>{
+    el.classList.toggle('sel',el.dataset.vid===val);
+  });
+}
+function onVoiceSelectChange(){syncVoiceControls(document.getElementById('voice').value);}
+function onVoiceInputType(){
+  const val=document.getElementById('voiceIdInput').value.trim();
+  if(val){
+    const sel=document.getElementById('voice');
+    for(const o of sel.options){if(o.value===val){sel.value=val;break;}}
+  }
+}
+async function saveAndTestVoice(){
+  const ok=await saveAll();
+  if(ok===false)return;
+  const lang=document.getElementById('language').value||'he-IL';
+  const msg=lang==='en-US'
+    ?'[Voice check: greet the user cheerfully in one short sentence using your new voice!]'
+    :'[בדיקת קול: אמור שלום קצר, שמח וחם בעברית בקול החדש שלך!]';
+  await sendCtrl({prompt:msg});
+  showToast('רובי בודק את הקול החדש...');
+}
+let vlNextToken='',vlItems=[];
+function renderVlResults(){
+  const cur=(document.getElementById('voiceIdInput').value||document.getElementById('voice').value||'').trim();
+  const box=document.getElementById('vlResults');
+  if(!vlItems.length){box.innerHTML='';return;}
+  box.innerHTML=vlItems.map(v=>{
+    const meta=[v.lang,v.accent,v.gender,v.pitch].filter(Boolean).join(' • ');
+    const cls=v.id===cur?'vl-item sel':'vl-item';
+    return `<button type="button" class="${cls}" data-vid="${esc(v.id)}" onclick="syncVoiceControls('${esc(v.id)}')">
+      <div style="display:flex;justify-content:space-between;gap:8px;align-items:center">
+        <strong dir="ltr">${esc(v.name||v.id)}</strong>
+        <span dir="ltr" style="font-size:.75rem;color:var(--cyan)">${esc(v.id)}</span>
+      </div>
+      ${meta?`<div style="font-size:.76rem;color:#cbd5e1;margin-top:2px" dir="ltr">${esc(meta)}</div>`:''}
+      ${v.desc?`<div style="font-size:.77rem;color:var(--muted);margin-top:2px">${esc(v.desc)}</div>`:''}
+    </button>`;
+  }).join('');
+}
+async function searchPortalVoices(append){
+  const st=document.getElementById('vlStatus');
+  const btn=document.getElementById('vlSearchBtn');
+  const more=document.getElementById('vlMoreBtn');
+  if(!append){vlNextToken='';vlItems=[];}
+  const p=new URLSearchParams();
+  const q=document.getElementById('vlSearch').value.trim();
+  const lang=document.getElementById('vlLang').value;
+  const gender=document.getElementById('vlGender').value;
+  const pitch=document.getElementById('vlPitch').value;
+  if(q)p.set('q',q);
+  if(lang)p.set('lang',lang);
+  if(gender)p.set('gender',gender);
+  if(pitch)p.set('pitch',pitch);
+  if(append&&vlNextToken)p.set('page_token',vlNextToken);
+  btn.disabled=true;st.textContent='טוען קולות מ-Google...';
+  try{
+    const r=await fetch('/api/voices?'+p.toString(),{headers:{'X-Robi-Token':'1'}});
+    const d=await r.json();
+    if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
+    const list=d.voices||[];
+    vlItems=append?vlItems.concat(list):list;
+    vlNextToken=d.next_page_token||'';
+    more.style.display=vlNextToken?'block':'none';
+    st.textContent=vlItems.length?`נמצאו ${vlItems.length} קולות`:'לא נמצאו קולות תואמים';
+    renderVlResults();
+  }catch(e){st.textContent='שגיאה: '+e.message;}
+  finally{btn.disabled=false;}
+}
+
 async function saveAll(){
   const keyVal=document.getElementById('geminiKey').value.trim();
+  const voiceVal=(document.getElementById('voiceIdInput')?.value||document.getElementById('voice').value||'Puck').trim()||'Puck';
   const payload={
     bot_name:document.getElementById('botName').value.trim()||'רובי',
     gemini_key:keyVal?keyVal:'__KEEP__',
     persona_mode:document.getElementById('personaMode').value||'hybrid',
     preferred_model:document.getElementById('preferredModel').value,
-    voice:document.getElementById('voice').value,
+    voice:voiceVal,
     language:document.getElementById('language').value,
     theme:state.theme,
     face_style:state.face_style,
@@ -465,7 +595,8 @@ async function saveAll(){
     document.getElementById('geminiKey').value='';
     showToast('ההגדרות נשמרו והוחלו על רובי!');
     loadAll();
-  }catch(e){showToast('שגיאה בשמירה: '+e.message,true);}
+    return true;
+  }catch(e){showToast('שגיאה בשמירה: '+e.message,true);return false;}
 }
 
 function getLocalIsoDay(){
@@ -500,7 +631,7 @@ async function loadAll(){
     document.getElementById('botName').value=cfg.bot_name||'רובי';
     document.getElementById('personaMode').value=cfg.persona_mode||((cfg.kids&&cfg.kids.length)?'hybrid':'assistant');
     document.getElementById('preferredModel').value=cfg.preferred_model||'auto';
-    document.getElementById('voice').value=cfg.voice||'Puck';
+    syncVoiceControls(cfg.voice||'Puck');
     document.getElementById('language').value=cfg.language||'he-IL';
     document.getElementById('customPrompt').value=cfg.custom_prompt||'';
     document.getElementById('keyHint').textContent=cfg.has_key?`(מוגדר: ${cfg.key_hint})`:'(טרם הוגדר מפתח!)';
