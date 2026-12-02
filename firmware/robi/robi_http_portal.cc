@@ -539,17 +539,16 @@ esp_err_t HandleVoicesGet(httpd_req_t* req) {
         return httpd_resp_send(req, err, std::strlen(err));
     }
 
-    char query_buf[512] = {};
+    std::string query_buf(512, '\0');
+    bool has_query = (httpd_req_get_url_query_str(req, query_buf.data(), query_buf.size()) == ESP_OK);
     auto read_q = [&](const char* key, size_t max_len) -> std::string {
-        if (query_buf[0] == '\0') return {};
-        char val[320] = {};
-        if (httpd_query_key_value(query_buf, key, val, sizeof(val)) != ESP_OK) return {};
-        std::string dec = robi::Utf8SafeTruncate(UrlDecode(val), max_len);
-        return dec;
+        if (!has_query || query_buf[0] == '\0') return {};
+        std::string val(320, '\0');
+        if (httpd_query_key_value(query_buf.c_str(), key, val.data(), val.size()) != ESP_OK) {
+            return {};
+        }
+        return robi::Utf8SafeTruncate(UrlDecode(val.c_str()), max_len);
     };
-    if (httpd_req_get_url_query_str(req, query_buf, sizeof(query_buf)) != ESP_OK) {
-        query_buf[0] = '\0';
-    }
 
     std::string q = read_q("q", 64);
     std::string lang = read_q("lang", 24);
@@ -673,7 +672,7 @@ void RobiHttpPortal::Start() {
     config.backlog_conn = 4;
     config.recv_wait_timeout = 5;
     config.send_wait_timeout = 5;
-    config.stack_size = 12288;
+    config.stack_size = 8192;
     config.lru_purge_enable = true;
 
     if (httpd_start(&server_, &config) == ESP_OK) {
