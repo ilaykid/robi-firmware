@@ -20,7 +20,7 @@
 ## ✨ What Makes HeyRobi Special?
 
 - **100% Zero-Server On-Device Architecture:** The `ESP32-S3` connects directly over an encrypted `TLS/SSL` WebSocket to `Google Gemini Live`, streaming `16kHz` microphone PCM up and playing smooth `24kHz` native Gemini audio down through a `512KB PSRAM` jitter ring buffer — no Python backend, no relay cloud, and no always-on computer.
-- **Gemini 3.8 Live + Automatic Model Failover & Free-Tier Tracker:** Built-in support for `gemini-3.8-live` as the primary model with automatic failover to `Gemini 2.5 Flash Native Audio` and `Gemini 2.0 Flash Live`, plus a live daily Free Tier usage monitor in the local Parent Portal.
+- **Gemini 4 Live + Automatic Model Failover & Free-Tier Tracker:** Built-in support for `gemini-4-live` as the primary model (ultra-fast ~0.39s voice response) with automatic failover to `gemini-3.8-live` and `Gemini 2.5 Flash Native Audio`, plus a live daily Free Tier usage monitor in the local Parent Portal.
 - **1-Click Browser Setup Wizard (WebSerial — No Coding Needed):** No `Python`, no `ESP-IDF`, and no compiling required. Open the [Browser Setup Wizard in Chrome/Edge](https://ilaykid.github.io/robi-firmware/), preview voices live in your browser (with animated lip-sync!), choose from **5 robot face styles × 5 neon color themes** (25 combinations), configure kid profiles & custom topics, enter your home WiFi, and flash over USB-C in one click.
 - **Wireless Local Parent Portal (`http://robi.local`):** After the initial USB-C flash, you never need a cable again — HeyRobi hosts a local web dashboard on your home LAN so parents can change voice, language (`en-US` / `he-IL`), preferred AI model, face style & colors, kid profiles, volume, brightness, or API key directly from their phone with instant live updates on the robot's screen.
 - **Personalized Kid Profiles (`0–3` Kids):** Each child gets a color-coded touch button on the round AMOLED screen that opens 4 custom age-tailored activity buttons, plus parent-defined topics and interests woven naturally into conversations.
@@ -49,9 +49,9 @@ HeyRobi uses a personal `Gemini API` key that any parent can create for free in 
 - **~45 minutes of active net voice conversation per day for free** (which equals hours of real-world daily use, since quota is only consumed while actively speaking — not while HeyRobi sits idle on the desk).
 - **Combined daily allowance:** up to **500 sessions/day** and **1,000,000 tokens/day** (resets daily at Google).
 - **Smart Model Selection & Automatic Failover (`Auto Failover`):**
-  1. `gemini-3.8-live` — Primary default model (natural multilingual voice including English `en-US` and Hebrew `he-IL`).
-  2. `gemini-2.5-flash-native-audio-preview-12-2025` — Fast, reliable fallback model.
-  3. `gemini-2.0-flash-live-001` — Secondary general fallback model.
+  1. `gemini-4-live` — Primary default model (ultra-fast ~0.39s native voice including English `en-US` and Hebrew `he-IL`).
+  2. `gemini-3.8-live` — Primary proven multilingual fallback model.
+  3. `gemini-2.5-flash-native-audio-preview-12-2025` — Secondary fast fallback model.
 - The local Parent Portal (`http://robi.local`) displays a **live daily usage tracker** estimating minutes, sessions, and tokens used per model.
 
 ---
@@ -158,7 +158,7 @@ Hardware drivers and audio foundation are gratefully built on top of the awesome
 
 # HeyRobi 🤖 — רובוט AI קולי לילדים בקוד פתוח (ללא שרת!)
 
-**HeyRobi** הופך לוח `Waveshare ESP32-S3-Touch-AMOLED-1.75` עם מסך מגע עגול ומארז מודפס בתלת־ממד לחבר AI קולי חכם, בטוח ומותאם אישית לילדים — **בחיבור ישיר ל-Google Gemini Live (`Gemini 3.8 Live`) מעל ה-WiFi הביתי, ללא שום צורך בשרת, ב-Docker או במחשב דולק!**
+**HeyRobi** הופך לוח `Waveshare ESP32-S3-Touch-AMOLED-1.75` עם מסך מגע עגול ומארז מודפס בתלת־ממד לחבר AI קולי חכם, בטוח ומותאם אישית לילדים — **בחיבור ישיר ל-Google Gemini Live (`Gemini 4 Live`) מעל ה-WiFi הביתי, ללא שום צורך בשרת, ב-Docker או במחשב דולק!**
 
 👉 **[כניסה לאשף ההתקנה והעיצוב בדפדפן בעברית (WebSerial Wizard)](https://ilaykid.github.io/robi-firmware/?lang=he)**
 
@@ -167,7 +167,7 @@ Hardware drivers and audio foundation are gratefully built on top of the awesome
 ## ✨ מה הופך את HeyRobi למיוחד?
 
 - **אפס שרתים (Zero-Server On-Device):** בקר ה-`ESP32-S3` מתחבר ישירות ב-WebSocket מוצפן (`TLS/SSL`) אל `Google Gemini Live` עם אודיו דו-כיווני חי ב-`24kHz` ובאפר `512KB PSRAM` חלק וללא קטיעות.
-- **תמיכה ב-Gemini 3.8 Live ומעקב מכסה יומית חינמית:** תמיכה מובנית ב-`gemini-3.8-live` כמודל ראשי עם תמיכה מלאה בעברית (`he-IL`) ובאנגלית (`en-US`), לצד גיבוי אוטומטי (`Failover`) למודלי `Gemini 2.5 Flash Native Audio` ו-`Gemini 2.0 Flash Live`, ומד ניצול מכסה יומית חי בפורטל ההורים.
+- **תמיכה ב-Gemini 4 Live ומעקב מכסה יומית חינמית:** תמיכה מובנית ב-`gemini-4-live` כמודל ראשי (תגובה מהירה פי 3, ~0.39 שניות) עם תמיכה מלאה בעברית (`he-IL`) ובאנגלית (`en-US`), לצד גיבוי אוטומטי (`Failover`) ל-`gemini-3.8-live` ול-`Gemini 2.5 Flash Native Audio`, ומד ניצול מכסה יומית חי בפורטל ההורים.
 - **אשף התקנה מלא בדפדפן בלחיצה אחת (WebSerial Wizard):** אין צורך להתקין `Python`, `ESP-IDF` או לקמפל קוד. פותחים את [אשף ההתקנה ב-Chrome/Edge](https://ilaykid.github.io/robi-firmware/?lang=he), בוחרים קול (כולל השמעת דגימה חיה בדפדפן!), בוחרים עיצוב פנים מתוך 5 סגנונות × 5 ערכות ניאון, מגדירים את שמות הילדים ותחומי העניין שלהם, מזינים WiFi ביתי וצורבים בלחיצה אחת בכבל USB-C!
 - **ממשק ניהול אלחוטי להורים מהבית (`http://robi.local`):** אחרי ההתקנה הראשונית אין צורך לחבר כבל לעולם — רובי מריץ פורטל ניהול מקומי ברשת הביתית שמאפשר לשנות קול, מודל AI מועדף, עיצוב פנים, פרופילי ילדים, עוצמת שמע, בהירות ומפתח API ישירות מהטלפון עם עדכון חי מיידי על המסך.
 - **פרופילי ילדים מותאמים אישית (0–3 ילדים):** לכל ילד/ה כפתור צבעוני על המסך העגול שנפתח ל-4 פעילויות מותאמות לגיל, פלוס נושאי שיחה ותחומי עניין מותאמים אישית שההורים מגדירים.
@@ -194,9 +194,9 @@ Hardware drivers and audio foundation are gratefully built on top of the awesome
 - **כ-45 דקות שיחה קולית נטו ביום בחינם** (שקול לשעות של הפעלה יומית, שכן המכסה נספרת רק בשניות שבהן מתנהל דיבור פעיל ולא בזמן שרובי ממתין על השולחן).
 - **מכסה יומית משולבת:** עד **500 סשנים ביום** ועד **1,000,000 טוקנים ביום** (מתאפסת מדי יום).
 - **מנגנון בחירת מודל וגיבוי אוטומטי (`Auto Failover`):**
-  1. `gemini-3.8-live` — מודל ברירת המחדל הראשי (עברית טבעית עם `he-IL` ואנגלית עם `en-US`).
-  2. `gemini-2.5-flash-native-audio-preview-12-2025` — מודל גיבוי מהיר.
-  3. `gemini-2.0-flash-live-001` — מודל גיבוי נוסף.
+  1. `gemini-4-live` — מודל ברירת המחדל הראשי (דור 4 המהיר במיוחד עם עברית ואנגלית).
+  2. `gemini-3.8-live` — מודל גיבוי ראשון (יציב ומוכח עם `he-IL` ו-`en-US`).
+  3. `gemini-2.5-flash-native-audio-preview-12-2025` — מודל גיבוי מהיר נוסף.
 - בפורטל ההורים (`http://robi.local`) מופיע **מד ניצול מכסה יומית חי** שמציג בדיוק כמה דקות, סשנים וטוקנים נוצלו היום בכל אחד מהמודלים.
 
 ---

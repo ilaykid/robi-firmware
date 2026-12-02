@@ -414,9 +414,9 @@ void GeminiLiveProtocol::ResetModelCooldowns() {
 
 void GeminiLiveProtocol::CooldownModelByName(const std::string& model_name, int64_t cooldown_sec) {
     static const char* const kModels[3] = {
+        "gemini-4-live",
         "gemini-3.8-live",
         "gemini-2.5-flash-native-audio-preview-12-2025",
-        "gemini-2.0-flash-live-001",
     };
     for (int i = 0; i < 3; ++i) {
         if (model_name == kModels[i]) {
@@ -1006,9 +1006,9 @@ bool GeminiLiveProtocol::OpenAudioChannel() {
         int idx;
     };
     const Candidate base_candidates[3] = {
-        {"gemini-3.8-live", true, 0},
-        {"gemini-2.5-flash-native-audio-preview-12-2025", false, 1},
-        {"gemini-2.0-flash-live-001", true, 2},
+        {"gemini-4-live", true, 0},
+        {"gemini-3.8-live", true, 1},
+        {"gemini-2.5-flash-native-audio-preview-12-2025", false, 2},
     };
 
     Candidate ordered[3] = {base_candidates[0], base_candidates[1], base_candidates[2]};
@@ -1041,12 +1041,12 @@ bool GeminiLiveProtocol::OpenAudioChannel() {
         }
         tried_in_first_pass[c.idx] = true;
         bool use_ext_vad = !g_model_minimal_setup[c.idx].load(std::memory_order_relaxed);
-        auto res = TryConnectModel(cfg.gemini_key, c.model, cfg.voice, cfg.language, c.with_lang,
-                                   false, use_ext_vad);
+        auto res = TryConnectModel(cfg.gemini_key, c.model, cfg.voice, cfg.language,
+                                   use_ext_vad && c.with_lang, false, use_ext_vad);
         if (res == ConnectResult::kSetupRejected && use_ext_vad && IsWifiOnlineWithIp()) {
-            // Model rejected extended VAD/thinkingConfig — remember and retry immediately with minimal setup
+            // Model rejected extended VAD/languageCode — remember and retry immediately with minimal setup
             g_model_minimal_setup[c.idx].store(true, std::memory_order_relaxed);
-            res = TryConnectModel(cfg.gemini_key, c.model, cfg.voice, cfg.language, c.with_lang,
+            res = TryConnectModel(cfg.gemini_key, c.model, cfg.voice, cfg.language, false,
                                   false, false);
         }
         if (res == ConnectResult::kConnected) {
@@ -1059,8 +1059,8 @@ bool GeminiLiveProtocol::OpenAudioChannel() {
             if (IsWifiOnlineWithIp()) {
                 vTaskDelay(pdMS_TO_TICKS(350));
                 bool retry_ext = !g_model_minimal_setup[c.idx].load(std::memory_order_relaxed);
-                if (TryConnectModel(cfg.gemini_key, c.model, cfg.voice, cfg.language, c.with_lang,
-                                    false, retry_ext) == ConnectResult::kConnected) {
+                if (TryConnectModel(cfg.gemini_key, c.model, cfg.voice, cfg.language,
+                                    retry_ext && c.with_lang, false, retry_ext) == ConnectResult::kConnected) {
                     g_model_cooldown_until_us[c.idx].store(0, std::memory_order_relaxed);
                     return true;
                 }
@@ -1077,11 +1077,11 @@ bool GeminiLiveProtocol::OpenAudioChannel() {
             if (tried_in_first_pass[c.idx]) continue;
             g_model_cooldown_until_us[c.idx].store(0, std::memory_order_relaxed);
             bool use_ext_vad = !g_model_minimal_setup[c.idx].load(std::memory_order_relaxed);
-            auto res = TryConnectModel(cfg.gemini_key, c.model, cfg.voice, cfg.language, c.with_lang,
-                                       false, use_ext_vad);
+            auto res = TryConnectModel(cfg.gemini_key, c.model, cfg.voice, cfg.language,
+                                       use_ext_vad && c.with_lang, false, use_ext_vad);
             if (res == ConnectResult::kSetupRejected && use_ext_vad && IsWifiOnlineWithIp()) {
                 g_model_minimal_setup[c.idx].store(true, std::memory_order_relaxed);
-                res = TryConnectModel(cfg.gemini_key, c.model, cfg.voice, cfg.language, c.with_lang,
+                res = TryConnectModel(cfg.gemini_key, c.model, cfg.voice, cfg.language, false,
                                       false, false);
             }
             if (res == ConnectResult::kConnected) {
