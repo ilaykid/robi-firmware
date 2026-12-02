@@ -151,13 +151,13 @@
           </div>
 
           <div class="field">
-            <label data-i18n="s2VoiceLabel">Choose HeyRobi's Voice</label>
+            <label data-i18n="s2VoiceLabel">Choose HeyRobi's Voice (Google Studio Voices)</label>
             <div id="voiceGrid" class="voice-grid"></div>
+            <details id="studioVoicesBox" class="voice-lib-box" style="margin-top:4px;margin-bottom:12px;">
+              <summary data-i18n="s2StudioSummary">🎙️ Show all 30+ Google Studio Voices (high quality, instant)</summary>
+              <div id="studioVoiceGrid" class="voice-grid" style="margin-top:10px;margin-bottom:0;"></div>
+            </details>
             <div class="voice-selected-bar">
-              <div style="flex:1;min-width:190px;">
-                <label for="inpCustomVoice" data-i18n="s2CustomVoiceLabel" style="margin-bottom:4px;">Active / Custom Voice ID (2,000+ Google Voices)</label>
-                <input type="text" id="inpCustomVoice" class="ltr-input" maxlength="64" placeholder="Puck or any Google prebuilt voice ID" data-i18n-placeholder="s2CustomVoicePlaceholder" />
-              </div>
               <button type="button" id="btnPlayVoice" class="btn btn-secondary" data-i18n="btnPlayVoice">
                 🔊 Play Live Voice Sample (with Lip-Sync!)
               </button>
@@ -165,15 +165,19 @@
             <div id="voiceStatus" class="status-msg"></div>
 
             <details id="voiceLibraryPanel" class="voice-lib-box">
-              <summary data-i18n="s2LibSummary">🌐 Browse Full Google Voice Library (2,000+ voices)</summary>
-              <p class="voice-lib-hint" data-i18n="s2LibHint">Requires your Gemini API key from Step 1. Leave language on All to browse every voice (Gemini 4 Live speaks Hebrew and English fluently with any voice).</p>
+              <summary data-i18n="s2LibSummary">⚙️ Advanced: 2,000+ Experimental &amp; Regional Voices / Custom ID</summary>
+              <p class="voice-lib-hint" data-i18n="s2LibHint">Studio voices above are recommended for Hebrew &amp; English dialogue. Use this section to search Google's extended catalog (requires your API key from Step 1) or paste a voice ID manually.</p>
+              <div style="margin-bottom:10px;">
+                <label for="inpCustomVoice" data-i18n="s2CustomVoiceLabel" style="margin-bottom:4px;">Active / Custom Voice ID</label>
+                <input type="text" id="inpCustomVoice" class="ltr-input" maxlength="64" placeholder="Puck or any Google prebuilt voice ID" data-i18n-placeholder="s2CustomVoicePlaceholder" />
+              </div>
               <div class="voice-lib-filters">
                 <input type="text" id="inpVoiceSearch" placeholder="Search name or trait (e.g. warm, narrator)..." data-i18n-placeholder="s2LibSearchPlaceholder" />
                 <select id="selVoiceLang" aria-label="Voice language filter">
-                  <option value="" data-i18n="s2LibLangAll">All languages (Recommended)</option>
+                  <option value="en-US" data-i18n="s2LibLangEnUs">English US (en-US) — Cleanest list</option>
                   <option value="he-IL" data-i18n="s2LibLangHe">Hebrew (he-IL)</option>
-                  <option value="en-US" data-i18n="s2LibLangEnUs">English US (en-US)</option>
                   <option value="en-GB" data-i18n="s2LibLangEnGb">English UK (en-GB)</option>
+                  <option value="" data-i18n="s2LibLangAll">All languages (incl. regional)</option>
                 </select>
                 <select id="selVoiceGender" aria-label="Voice gender filter">
                   <option value="" data-i18n="s2LibGenderAll">All genders</option>

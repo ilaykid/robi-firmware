@@ -100,35 +100,58 @@ button{cursor:pointer;border:none;border-radius:12px;padding:11px 16px;font-weig
       <option value="gemini-3.8-live">Gemini 3.8 Live — יציב ומוכח עם עברית מובנית (he-IL)</option>
       <option value="gemini-2.5-flash-native-audio-preview-12-2025">Gemini 2.5 Flash Native Audio — מודל גיבוי מהיר (1M TPM)</option>
     </select>
-    <label>הקול של רובי</label>
-    <select id="voice" onchange="onVoiceSelectChange()">
-      <option value="Puck">Puck — שובב, אנרגטי וזורם (מומלץ!)</option>
-      <option value="Fenrir">Fenrir — הרפתקני, חם ועמוק</option>
-      <option value="Zephyr">Zephyr — רגוע, נעים וידידותי</option>
-      <option value="Leda">Leda — חמה, רכה וסיפורית</option>
-      <option value="Aoede">Aoede — קלילה, שמחה ומוזיקלית</option>
-      <option value="Kore">Kore — בהירה, סקרנית ונעימה</option>
-      <option value="Charon">Charon — חכם, שקול ומסתורי</option>
-      <option value="Achird">Achird — צעיר, סקרן ונלהב</option>
-      <option value="Finn">Finn — טבעי, ידידותי ונעים</option>
-      <option value="Sadachbia">Sadachbia — ערני ומלא שמחת חיים</option>
-      <option value="Orus">Orus — יציב וברור</option>
-      <option value="Sulafat">Sulafat — חם ורך</option>
-    </select>
-    <label>מזהה קול פעיל / מותאם (מתוך 2,000+ קולות Google)</label>
+    <label>הקול של רובי (קולות האולפן האיכותיים של Google)</label>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-      <input type="text" id="voiceIdInput" dir="ltr" style="flex:1;min-width:160px" placeholder="למשל Puck או מזהה קול מותאם" oninput="onVoiceInputType()">
+      <select id="voice" style="flex:1;min-width:200px" onchange="onVoiceSelectChange()">
+        <optgroup label="⭐ קולות מומלצים לרובי (הכי טבעיים בעברית)">
+          <option value="Puck">Puck — שובב, אנרגטי וזורם (מומלץ!)</option>
+          <option value="Fenrir">Fenrir — הרפתקני, חם ועמוק</option>
+          <option value="Zephyr">Zephyr — רגוע, בהיר וידידותי</option>
+          <option value="Leda">Leda — חמה, צעירה וסיפורית</option>
+          <option value="Aoede">Aoede — קלילה, שמחה ומלודית</option>
+          <option value="Kore">Kore — בהירה, סקרנית ונעימה</option>
+          <option value="Charon">Charon — חכם, שקול וסמכותי</option>
+          <option value="Achird">Achird — חברי, רגוע ונלהב</option>
+          <option value="Finn">Finn — טבעי, ידידותי ונעים</option>
+        </optgroup>
+        <optgroup label="🎙️ כל קולות האולפן האיכותיים של Google (22 נוספים)">
+          <option value="Orus">Orus — יציב, ברור ובטוח</option>
+          <option value="Callirrhoe">Callirrhoe — נינוח וקולח</option>
+          <option value="Autonoe">Autonoe — בהיר ומאיר פנים</option>
+          <option value="Enceladus">Enceladus — רך ונשימתי</option>
+          <option value="Iapetus">Iapetus — צלול וחד</option>
+          <option value="Umbriel">Umbriel — רגוע ונינוח</option>
+          <option value="Algieba">Algieba — חלק ומלוטש</option>
+          <option value="Despina">Despina — חלק ועדין</option>
+          <option value="Erinome">Erinome — ברור וממוקד</option>
+          <option value="Algenib">Algenib — מחוספס ועמוק</option>
+          <option value="Rasalgethi">Rasalgethi — אינפורמטיבי ומרתק</option>
+          <option value="Laomedeia">Laomedeia — קצבי ושמח</option>
+          <option value="Achernar">Achernar — רך ושקט</option>
+          <option value="Alnilam">Alnilam — נחרץ ויציב</option>
+          <option value="Schedar">Schedar — מאוזן ושליו</option>
+          <option value="Gacrux">Gacrux — בוגר וחם</option>
+          <option value="Pulcherrima">Pulcherrima — ישיר ואנרגטי</option>
+          <option value="Zubenelgenubi">Zubenelgenubi — יומיומי וטבעי</option>
+          <option value="Vindemiatrix">Vindemiatrix — עדין ורך</option>
+          <option value="Sadachbia">Sadachbia — ערני ומלא חיים</option>
+          <option value="Sadaltager">Sadaltager — ידען ורגוע</option>
+          <option value="Sulafat">Sulafat — חם ולבבי</option>
+        </optgroup>
+      </select>
       <button type="button" class="btn-sec" onclick="saveAndTestVoice()">🔊 שמור ובדוק על רובי</button>
     </div>
     <details id="voiceLibBox" class="vl-box">
-      <summary>🌐 דפדפן 2,000+ קולות של Google (חיפוש וסינון חי)</summary>
+      <summary>⚙️ מתקדם: חיפוש ב-2,000+ קולות נוספים או הזנת מזהה ידני</summary>
+      <label style="margin-top:8px">מזהה קול מותאם אישית (נבחר מהרשימה למטה או הוזן ידנית)</label>
+      <input type="text" id="voiceIdInput" dir="ltr" placeholder="למשל Puck או מזהה קול מותאם" oninput="onVoiceInputType()">
       <div class="vl-filters">
         <input type="text" id="vlSearch" placeholder="חיפוש לפי שם או אופי (למשל warm, narrator)">
         <select id="vlLang">
-          <option value="">כל השפות (מומלץ ל-Gemini 4 Live)</option>
+          <option value="en-US">אנגלית ארה"ב (en-US) — מומלץ לחיפוש נקי</option>
           <option value="he-IL">עברית (he-IL)</option>
-          <option value="en-US">אנגלית ארה"ב (en-US)</option>
           <option value="en-GB">אנגלית בריטניה (en-GB)</option>
+          <option value="">כל השפות (כולל קולות אזוריים)</option>
         </select>
         <select id="vlGender">
           <option value="">כל המגדרים</option>
@@ -532,9 +555,10 @@ function renderVlResults(){
   box.innerHTML=vlItems.map(v=>{
     const meta=[v.lang,v.accent,v.gender,v.pitch].filter(Boolean).join(' • ');
     const cls=v.id===cur?'vl-item sel':'vl-item';
+    const badge=v.studio?'<span style="font-size:.72rem;background:#0f213d;color:#67e8f9;border:1px solid #0284c7;border-radius:99px;padding:1px 7px">⭐ אולפן</span>':'';
     return `<button type="button" class="${cls}" data-vid="${esc(v.id)}" onclick="syncVoiceControls('${esc(v.id)}')">
       <div style="display:flex;justify-content:space-between;gap:8px;align-items:center">
-        <strong dir="ltr">${esc(v.name||v.id)}</strong>
+        <span style="display:flex;gap:6px;align-items:center"><strong dir="ltr">${esc(v.name||v.id)}</strong>${badge}</span>
         <span dir="ltr" style="font-size:.75rem;color:var(--cyan)">${esc(v.id)}</span>
       </div>
       ${meta?`<div style="font-size:.76rem;color:#cbd5e1;margin-top:2px" dir="ltr">${esc(meta)}</div>`:''}

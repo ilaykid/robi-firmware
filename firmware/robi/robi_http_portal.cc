@@ -611,6 +611,8 @@ esp_err_t HandleVoicesGet(httpd_req_t* req) {
     cJSON* out_voices = cJSON_CreateArray();
     const cJSON* up_voices = cJSON_GetObjectItemCaseSensitive(up, "voices");
     if (cJSON_IsArray(up_voices)) {
+        std::vector<cJSON*> studio_items;
+        std::vector<cJSON*> other_items;
         int count = 0;
         const cJSON* v = nullptr;
         cJSON_ArrayForEach(v, up_voices) {
@@ -624,6 +626,7 @@ esp_err_t HandleVoicesGet(httpd_req_t* req) {
 
             std::string dname = GetJsonStr2(v, "display_name", "displayName");
             if (dname.empty()) dname = vid;
+            bool is_studio = RobiConfig::IsClassicVoice(vid);
 
             cJSON* item = cJSON_CreateObject();
             cJSON_AddStringToObject(item, "id", vid.c_str());
@@ -632,10 +635,21 @@ esp_err_t HandleVoicesGet(httpd_req_t* req) {
             cJSON_AddStringToObject(item, "accent", GetJsonStr2(v, "accent", nullptr));
             cJSON_AddStringToObject(item, "gender", GetJsonStr2(v, "gender", nullptr));
             cJSON_AddStringToObject(item, "pitch", GetJsonStr2(v, "pitch", nullptr));
+            cJSON_AddBoolToObject(item, "studio", is_studio);
             cJSON_AddStringToObject(
                 item, "desc", robi::Utf8SafeTruncate(GetJsonStr2(v, "description", nullptr), 110).c_str());
-            cJSON_AddItemToArray(out_voices, item);
+            if (is_studio) {
+                studio_items.push_back(item);
+            } else {
+                other_items.push_back(item);
+            }
             ++count;
+        }
+        for (cJSON* item : studio_items) {
+            cJSON_AddItemToArray(out_voices, item);
+        }
+        for (cJSON* item : other_items) {
+            cJSON_AddItemToArray(out_voices, item);
         }
     }
     cJSON_AddItemToObject(out_root, "voices", out_voices);
