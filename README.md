@@ -142,7 +142,10 @@ docker run --rm -v "$PWD:/work" -w /work/fw \
 
 ## 📄 License & Credits
 
-Released under the **MIT License** (see [`LICENSE`](LICENSE)).  
+- **Firmware, Scripts & Browser Setup Wizard:** Released under the **[PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0)** (see [`LICENSE`](LICENSE)) — free for personal, family, hobby, and educational use; community forks and contributions are welcome!
+- **3D Enclosure Designs (`case/`, `STL`, `3MF`, `STEP`, `OpenSCAD`):** Released under **[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)** — free to download and 3D-print for personal use.
+- **Commercial Use:** Selling pre-flashed devices, kits, 3D-printed enclosures, or using HeyRobi in any commercial product or service requires **prior written permission** from the project owner.
+
 Hardware drivers and audio foundation are gratefully built on top of the awesome open-source [`78/xiaozhi-esp32`](https://github.com/78/xiaozhi-esp32) project (MIT License).
 
 ---
@@ -243,7 +246,10 @@ Hardware drivers and audio foundation are gratefully built on top of the awesome
 
 ## 📄 רישיון וקרדיטים
 
-מופץ תחת רישיון **MIT** (ראו [`LICENSE`](LICENSE)).  
+- **קושחה, סקריפטים ואשף ההתקנה בדפדפן:** מופץ תחת רישיון **[PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0)** (ראו [`LICENSE`](LICENSE)) — חינמי לחלוטין לשימוש אישי, משפחתי, חינוכי ולא־מסחרי; פורקים ותרומות קוד מהקהילה מתקבלים בברכה!
+- **קבצי המארז להדפסה בתלת־ממד (`case/`, `STL`, `3MF`, `STEP`, `OpenSCAD`):** מופצים תחת רישיון **[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)** — חופשי להדפסה אישית בבית.
+- **שימוש מסחרי:** מכירת מכשירים צרובים, ערכות, מארזים מודפסים או כל שימוש מסחרי בקוד או בעיצוב דורשים **אישור מראש ובכתב** מבעל הפרויקט.
+
 תשתית הדרייברים והאודיו מבוססת בהערכה רבה על פרויקט הקוד הפתוח המצוין [`78/xiaozhi-esp32`](https://github.com/78/xiaozhi-esp32) (רישיון MIT).
 
 </div>
