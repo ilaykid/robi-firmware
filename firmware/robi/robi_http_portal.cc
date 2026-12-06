@@ -3,6 +3,7 @@
 #include "robi_gemini_live.h"
 #include "robi_imu.h"
 #include "robi_mdns.h"
+#include "robi_motion.h"
 #include "robi_portal_html.h"
 #include "robi_sfx.h"
 #include "robi_utf8.h"
@@ -292,6 +293,19 @@ esp_err_t HandleStatusGet(httpd_req_t* req) {
     cJSON_AddNumberToObject(imu_obj, "az", std::round(samp.az * 100.0f) / 100.0f);
     cJSON_AddItemToObject(root, "imu", imu_obj);
 
+    auto m_st = robi::RobiMotionService::GetInstance().GetStatus();
+    cJSON* mot_obj = cJSON_CreateObject();
+    cJSON_AddBoolToObject(mot_obj, "detected", m_st.hardware_detected);
+    cJSON_AddBoolToObject(mot_obj, "active", m_st.active);
+    cJSON_AddBoolToObject(mot_obj, "wheels", m_st.wheels_enabled);
+    cJSON_AddBoolToObject(mot_obj, "arms", m_st.arms_enabled);
+    cJSON_AddBoolToObject(mot_obj, "busy", m_st.busy);
+    cJSON_AddBoolToObject(mot_obj, "cliff_armed", m_st.cliff_armed);
+    cJSON_AddBoolToObject(mot_obj, "cliff_triggered", m_st.cliff_triggered);
+    cJSON_AddNumberToObject(mot_obj, "addr", m_st.pca_addr);
+    cJSON_AddStringToObject(mot_obj, "last_stop_reason", m_st.last_stop_reason.c_str());
+    cJSON_AddItemToObject(root, "motion", mot_obj);
+
     if (include_ui) {
         std::string ui_raw = RobiConfig::GetInstance().GetUiStatusJson();
         cJSON* ui_obj = cJSON_ParseWithLength(ui_raw.data(), ui_raw.size());
@@ -465,6 +479,28 @@ esp_err_t HandleControlPost(httpd_req_t* req) {
     if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "reset_usage"))) {
         RobiConfig::GetInstance().ResetDailyUsage();
         GeminiLiveProtocol::ResetModelCooldowns();
+    }
+    const cJSON* motion_cmd = cJSON_GetObjectItemCaseSensitive(root, "motion_cmd");
+    if (cJSON_IsString(motion_cmd) && motion_cmd->valuestring != nullptr) {
+        std::string cmd = motion_cmd->valuestring;
+        auto& motion = robi::RobiMotionService::GetInstance();
+        if (cmd == "reprobe") {
+            motion.Reprobe();
+            motion.ApplyConfig(RobiConfig::GetInstance().Get());
+        } else if (cmd == "stop") {
+            motion.Stop("user_stop");
+        } else if (cmd == "forward" || cmd == "backward") {
+            motion.Drive(robi::ParseDriveDirName(cmd), 650, 0);
+        } else if (cmd == "left") {
+            motion.Turn(false, 90, 0);
+        } else if (cmd == "right") {
+            motion.Turn(true, 90, 0);
+        } else {
+            auto em = robi::ParseEmoteName(cmd);
+            if (em != robi::MotionEmote::kNone) {
+                motion.Emote(em);
+            }
+        }
     }
     cJSON_Delete(root);
 

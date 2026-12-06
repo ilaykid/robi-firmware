@@ -251,6 +251,52 @@ button{cursor:pointer;border:none;border-radius:12px;padding:11px 16px;font-weig
     </div>
   </div>
 
+  <details id="motionBox" class="card">
+    <summary style="cursor:pointer;font-weight:700;color:var(--cyan);font-size:1.08rem;list-style:none;display:flex;justify-content:space-between;align-items:center">
+      <span>🦾 ערכת תנועה אופציונלית — גלגלים וזרועות</span>
+      <span id="motionBadge" class="m-badge" style="background:#1e293b;color:#cbd5e1">בודק חומרה...</span>
+    </summary>
+    <div style="margin-top:12px">
+      <div id="motionStatusTxt" style="font-size:.83rem;color:var(--muted);margin-bottom:8px">חברו PCA9685 לפינים 16/17 וחיישן קצה לפין 18 (אופציונלי — רובי פועל עצמאית גם בלי ערכה)</div>
+      <div class="row">
+        <div>
+          <label>מצב ערכת תנועה</label>
+          <select id="motionMode">
+            <option value="auto">אוטומטי — מזהה חומרה לבד (מומלץ)</option>
+            <option value="full">גלגלים + זרועות (מלא)</option>
+            <option value="wheels">גלגלים בלבד (בלי זרועות)</option>
+            <option value="off">כבוי לגמרי</option>
+          </select>
+        </div>
+        <div>
+          <label>חיישן קצה שולחן (TCRT5000)</label>
+          <select id="motionCliffMode">
+            <option value="auto">אוטומטי — נדרך בזיהוי שולחן</option>
+            <option value="on">פעיל תמיד</option>
+            <option value="off">כבוי</option>
+          </select>
+        </div>
+      </div>
+      <label style="margin-top:10px">מהירות נסיעה: <span id="motionSpdLbl">65</span>%</label>
+      <input type="range" id="motionSpeed" dir="ltr" min="25" max="100" value="65" style="width:100%" oninput="document.getElementById('motionSpdLbl').textContent=this.value">
+      <div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:10px;font-size:.86rem">
+        <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer"><input type="checkbox" id="motionInvL"> היפוך גלגל שמאל</label>
+        <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer"><input type="checkbox" id="motionInvR"> היפוך גלגל ימין</label>
+      </div>
+      <label style="margin-top:12px">בדיקה ידנית מהירה:</label>
+      <div class="emo-row">
+        <button type="button" class="btn-sec" onclick="sendMotion('forward')">⬆️ קדימה</button>
+        <button type="button" class="btn-sec" onclick="sendMotion('backward')">⬇️ אחורה</button>
+        <button type="button" class="btn-sec" onclick="sendMotion('left')">⬅️ שמאלה</button>
+        <button type="button" class="btn-sec" onclick="sendMotion('right')">➡️ ימינה</button>
+        <button type="button" class="btn-sec" onclick="sendMotion('wave')">👋 שלום</button>
+        <button type="button" class="btn-sec" onclick="sendMotion('happy_dance')">💃 ריקוד</button>
+        <button type="button" class="btn-danger" onclick="sendMotion('stop')">🛑 עצור</button>
+        <button type="button" class="btn-sec" onclick="sendMotion('reprobe')">🔄 סרוק בקר</button>
+      </div>
+    </div>
+  </details>
+
   <div class="card">
     <h2>🔊 עוצמת שמע, בהירות ומערכת</h2>
     <div class="row">
@@ -596,6 +642,32 @@ async function searchPortalVoices(append){
   finally{btn.disabled=false;}
 }
 
+function sendMotion(cmd){
+  sendCtrl({motion_cmd:cmd});
+  if(cmd==='reprobe')setTimeout(refreshStatusOnly,500);
+}
+function renderMotionStatus(st){
+  const m=st.motion||{};
+  const b=document.getElementById('motionBadge');
+  const txt=document.getElementById('motionStatusTxt');
+  const box=document.getElementById('motionBox');
+  if(!b||!txt)return;
+  if(m.detected){
+    if(box&&!box.dataset.userToggled){box.open=true;box.dataset.userToggled='1';}
+    if(m.cliff_triggered){
+      b.style.background='#3b1219';b.style.color='#fca5a5';b.textContent='⚠️ זוהה קצה שולחן';
+    }else if(m.active){
+      b.style.background='#064e3b';b.style.color='#34d399';b.textContent='🟢 פעיל (0x'+(m.addr||0x40).toString(16).toUpperCase()+')';
+    }else{
+      b.style.background='#1e293b';b.style.color='#fbbf24';b.textContent='⏸️ מחובר (כבוי)';
+    }
+    txt.textContent='גלגלים: '+(m.wheels?'כן':'לא')+' • זרועות: '+(m.arms?'כן':'לא')+' • חיישן קצה: '+(m.cliff_armed?(m.cliff_triggered?'עצר בקצה!':'דרוך ובטוח'):'המתנה לשולחן')+(m.last_stop_reason?' • עצירה אחרונה: '+m.last_stop_reason:'');
+  }else{
+    b.style.background='#1e293b';b.style.color='#94a3b8';b.textContent='⚪ ללא ערכת תנועה';
+    txt.textContent='מצב עצמאי רגיל (ללא מנועים). חברו PCA9685 לפינים 16/17 ולחצו "סרוק בקר" או הפעילו מחדש.';
+  }
+}
+
 async function saveAll(){
   const keyVal=document.getElementById('geminiKey').value.trim();
   const voiceVal=(document.getElementById('voiceIdInput')?.value||document.getElementById('voice').value||'Puck').trim()||'Puck';
@@ -610,6 +682,11 @@ async function saveAll(){
     face_style:state.face_style,
     volume:+document.getElementById('volRange').value,
     brightness:+document.getElementById('briRange').value,
+    motion_mode:document.getElementById('motionMode')?.value||'auto',
+    motion_cliff_mode:document.getElementById('motionCliffMode')?.value||'auto',
+    motion_speed:+(document.getElementById('motionSpeed')?.value||65),
+    motion_invert_left:!!document.getElementById('motionInvL')?.checked,
+    motion_invert_right:!!document.getElementById('motionInvR')?.checked,
     custom_topics:state.custom_topics||[],
     custom_prompt:document.getElementById('customPrompt').value.trim(),
     kids:state.kids.filter(k=>k.name&&k.name.trim())
@@ -641,6 +718,7 @@ async function refreshStatusOnly(){
       <span class="pill" dir="ltr">🔋 ${st.battery??100}% ${st.charging?'⚡':''}</span>`;
     renderModelsAndQuota(st);
     renderSavedWifi(st);
+    renderMotionStatus(st);
     const ml=document.getElementById('memList');
     if(ml){
       ml.innerHTML=(st.memories&&st.memories.length)?st.memories.map(m=>`<li>${esc(m)}</li>`).join(''):'<li>אין זיכרונות שמורים עדיין</li>';
@@ -664,6 +742,11 @@ async function loadAll(){
     state.face_style=cfg.face_style||'cyber_visor';
     state.custom_topics=cfg.custom_topics||[];
     state.kids=cfg.kids||[];
+    if(cfg.motion_mode&&document.getElementById('motionMode'))document.getElementById('motionMode').value=cfg.motion_mode;
+    if(cfg.motion_cliff_mode&&document.getElementById('motionCliffMode'))document.getElementById('motionCliffMode').value=cfg.motion_cliff_mode;
+    if(cfg.motion_speed!==undefined&&document.getElementById('motionSpeed')){document.getElementById('motionSpeed').value=cfg.motion_speed;document.getElementById('motionSpdLbl').textContent=cfg.motion_speed;}
+    if(document.getElementById('motionInvL'))document.getElementById('motionInvL').checked=!!cfg.motion_invert_left;
+    if(document.getElementById('motionInvR'))document.getElementById('motionInvR').checked=!!cfg.motion_invert_right;
     renderStyles();
     renderThemes();
     renderTopics();
@@ -678,6 +761,7 @@ async function loadAll(){
       <span class="pill" dir="ltr">🔋 ${st.battery??100}% ${st.charging?'⚡':''}</span>`;
     renderModelsAndQuota(st);
     renderSavedWifi(st);
+    renderMotionStatus(st);
     if(st.volume!==undefined){document.getElementById('volRange').value=st.volume;document.getElementById('volLbl').textContent=st.volume;}
     if(st.brightness!==undefined){document.getElementById('briRange').value=st.brightness;document.getElementById('briLbl').textContent=st.brightness;}
     const ml=document.getElementById('memList');

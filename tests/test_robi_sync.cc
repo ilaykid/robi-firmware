@@ -3,6 +3,7 @@
 #include "../firmware/robi/robi_games.h"
 #include "../firmware/robi/robi_imu.h"
 #include "../firmware/robi/robi_mdns.h"
+#include "../firmware/robi/robi_motion.h"
 #include "../firmware/robi/robi_sfx.h"
 #include "../firmware/robi/robi_utf8.h"
 
@@ -758,6 +759,156 @@ void TestDacCursorMultiTurnEmotionsAndOddWrap() {
     for (size_t i = 0; i < 777; ++i) assert(verify_buf[3000 + i] == static_cast<int16_t>(20000 + i));
 }
 
+void TestMotionEngineAndSafety() {
+    // 1. PCA9685 50Hz tick math (1500us = ~307 ticks, 500..2500us clamped, kPcaFullOff = 0x1000)
+    assert(robi::PulseUsToPca9685Tick(1500) == 307);
+    assert(robi::PulseUsToPca9685Tick(1000) == 205);
+    assert(robi::PulseUsToPca9685Tick(2000) == 410);
+    assert(robi::PulseUsToPca9685Tick(100) == robi::PulseUsToPca9685Tick(500));
+    assert(robi::PulseUsToPca9685Tick(9000) == robi::PulseUsToPca9685Tick(2500));
+    assert(robi::kPcaFullOff == 0x1000);
+
+    // 2. Standalone / disabled isolation: no hardware -> inactive, commands rejected, FULL_OFF outputs
+    robi::MotionEngine eng;
+    robi::MotionConfig cfg;
+    eng.Configure(cfg, /*hardware_detected=*/false);
+    assert(!eng.GetStatus().active);
+    assert(!eng.QueueDrive(robi::MotionDriveDir::kForward, 500));
+    assert(!eng.QueueEmote(robi::MotionEmote::kWave));
+    {
+        auto f = eng.Step(robi::MotionSafetyInputs{}, 20);
+        for (auto t : f.ch_off_tick) assert(t == robi::kPcaFullOff);
+    }
+
+    // Mode "off" with hardware present stays inactive
+    cfg.mode = "off";
+    eng.Configure(cfg, /*hardware_detected=*/true);
+    assert(!eng.GetStatus().active);
+    assert(!eng.QueueDrive(robi::MotionDriveDir::kForward, 500));
+
+    // Mode "wheels": arms_enabled == false, wheel commands work, arm channels remain FULL_OFF
+    cfg.mode = "wheels";
+    eng.Configure(cfg, /*hardware_detected=*/true);
+    assert(eng.GetStatus().active);
+    assert(eng.GetStatus().wheels_enabled);
+    assert(!eng.GetStatus().arms_enabled);
+    assert(!eng.QueueEmote(robi::MotionEmote::kArmsUp));
+    assert(eng.QueueEmote(robi::MotionEmote::kWave));  // Graceful wheel wiggle fallback
+    {
+        auto f = eng.Step(robi::MotionSafetyInputs{}, 20);
+        assert(f.ch_off_tick[0] != robi::kPcaFullOff && f.ch_off_tick[1] != robi::kPcaFullOff);
+        assert(f.ch_off_tick[2] == robi::kPcaFullOff && f.ch_off_tick[3] == robi::kPcaFullOff);
+    }
+
+    // 3. Full mode: differential drive polarity, invert, trim, and zero-creep FULL_OFF at rest
+    cfg.mode = "auto";
+    cfg.speed_pct = 50;
+    cfg.invert_left = false;
+    cfg.invert_right = false;
+    cfg.left_trim_us = 10;
+    cfg.right_trim_us = -10;
+    eng.Configure(cfg, true);
+    eng.EmergencyStop("reset");
+
+    robi::MotionSafetyInputs desk_safe;
+    desk_safe.cliff_pin_high = true;  // Unplugged / not yet armed in "auto" cliff mode
+    desk_safe.imu_available = true;
+    desk_safe.ax = 0.0f;
+    desk_safe.ay = 0.97f;
+    desk_safe.az = 0.24f;  // 14-degree Waveshare upright resting angle
+    eng.Step(desk_safe, 20);  // Seed upright vector
+
+    assert(eng.QueueDrive(robi::MotionDriveDir::kForward, 300, 50));
+    auto fwd = eng.Step(desk_safe, 20);
+    // Left forward > 1500us (>307), Right forward mirrored < 1500us (<307)
+    assert(fwd.ch_off_tick[0] > 307 && fwd.ch_off_tick[1] < 307);
+    assert(fwd.ch_off_tick[0] == robi::PulseUsToPca9685Tick(1500 + 160 + 10));
+    assert(fwd.ch_off_tick[1] == robi::PulseUsToPca9685Tick(1500 - 160 - 10));
+
+    // Invert left flips left channel direction
+    cfg.invert_left = true;
+    eng.Configure(cfg, true);
+    auto fwd_inv = eng.Step(desk_safe, 20);
+    assert(fwd_inv.ch_off_tick[0] == robi::PulseUsToPca9685Tick(1500 - 160 + 10));
+    cfg.invert_left = false;
+    cfg.left_trim_us = 0;
+    cfg.right_trim_us = 0;
+    eng.Configure(cfg, true);
+    eng.EmergencyStop("reset");
+
+    // 4. Closed-loop gyro 90-degree turn completes early once yaw accumulates >= 90 deg
+    assert(eng.QueueTurn(/*turn_right=*/true, 90, 65));
+    robi::MotionSafetyInputs turning = desk_safe;
+    turning.gz_dps = 180.0f;  // 180 deg/s -> reaches 90 deg in 500ms (well before ~810ms backstop)
+    int turn_ms = 0;
+    for (int i = 0; i < 40; ++i) {
+        eng.Step(turning, 20);
+        turn_ms += 20;
+        if (!eng.GetStatus().busy) break;
+    }
+    assert(!eng.GetStatus().busy);
+    assert(turn_ms >= 480 && turn_ms <= 540);
+    assert(eng.GetStatus().last_stop_reason == "completed");
+
+    // 5. Cliff sensor auto-arm & emergency brake + gentle reverse retreat
+    // Before arming (unplugged TCRT5000 stays HIGH), forward drive is NOT false-blocked
+    assert(!eng.GetStatus().cliff_armed);
+    assert(eng.QueueDrive(robi::MotionDriveDir::kForward, 600, 60));
+    eng.Step(desk_safe, 20);
+    assert(eng.GetStatus().busy);
+
+    // Plug in TCRT5000 on desk (LOW for >= 100ms) -> arms cliff guard cleanly
+    robi::MotionSafetyInputs on_desk = desk_safe;
+    on_desk.cliff_pin_high = false;
+    for (int i = 0; i < 6; ++i) eng.Step(on_desk, 20);
+    assert(eng.GetStatus().cliff_armed && !eng.GetStatus().cliff_triggered);
+
+    // Hit table edge (HIGH for 40ms) while driving forward -> brakes forward, retreats backward 140ms, then stops!
+    robi::MotionSafetyInputs over_cliff = desk_safe;
+    over_cliff.cliff_pin_high = true;
+    eng.Step(over_cliff, 20);
+    auto cliff_hit = eng.Step(over_cliff, 20);
+    assert(eng.GetStatus().cliff_triggered);
+    assert(eng.GetStatus().last_stop_reason == "cliff_edge");
+    // During retreat, left spins backward (<307) and right spins backward (>307)
+    assert(cliff_hit.ch_off_tick[0] < 307 && cliff_hit.ch_off_tick[1] > 307);
+    for (int i = 0; i < 8; ++i) eng.Step(over_cliff, 20);
+    auto post_retreat = eng.Step(over_cliff, 20);
+    assert(post_retreat.ch_off_tick[0] == robi::kPcaFullOff &&
+           post_retreat.ch_off_tick[1] == robi::kPcaFullOff);
+    // Forward drive rejected while still over cliff
+    assert(!eng.QueueDrive(robi::MotionDriveDir::kForward, 500));
+    // Returning to desk (LOW for >= 80ms) clears cliff_triggered
+    for (int i = 0; i < 5; ++i) eng.Step(on_desk, 20);
+    assert(!eng.GetStatus().cliff_triggered);
+
+    // 6. IMU pickup / tip-over cutoff
+    assert(eng.QueueDrive(robi::MotionDriveDir::kForward, 800, 60));
+    robi::MotionSafetyInputs picked = on_desk;
+    picked.ax = 0.92f;
+    picked.ay = 0.0f;
+    picked.az = 0.39f;  // ~90 deg side tilt (dot with upright ~0.09 < 0.62)
+    for (int i = 0; i < 7; ++i) eng.Step(picked, 20);
+    assert(!eng.GetStatus().busy);
+    assert(eng.GetStatus().last_stop_reason == "picked_up");
+
+    // 7. Emote choreography ("wave" & "happy_dance") drives arms smoothly then detaches to FULL_OFF
+    assert(eng.QueueEmote(robi::MotionEmote::kWave));
+    bool saw_arm_motion = false;
+    for (int i = 0; i < 120; ++i) {
+        auto ef = eng.Step(on_desk, 20);
+        if (ef.ch_off_tick[3] != robi::kPcaFullOff) {
+            saw_arm_motion = true;
+            assert(ef.ch_off_tick[3] >= robi::PulseUsToPca9685Tick(950) &&
+                   ef.ch_off_tick[3] <= robi::PulseUsToPca9685Tick(2050));
+        }
+    }
+    assert(saw_arm_motion);
+    assert(!eng.GetStatus().busy);
+    auto detached = eng.Step(on_desk, 20);
+    for (auto t : detached.ch_off_tick) assert(t == robi::kPcaFullOff);
+}
+
 }  // namespace
 
 int main() {
@@ -773,6 +924,7 @@ int main() {
     TestMdnsParserAndNsecBuilder();
     TestImuGesturesAndForeheadTilt();
     TestSfxSynthAndGamesEngine();
-    std::printf("ALL ROBI v3.2 SYNC, IMU, SFX & GAMES UNIT TESTS PASSED!\n");
+    TestMotionEngineAndSafety();
+    std::printf("ALL ROBI v3.2 SYNC, IMU, SFX, GAMES & MOTION UNIT TESTS PASSED!\n");
     return 0;
 }

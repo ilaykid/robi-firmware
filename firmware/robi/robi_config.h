@@ -54,10 +54,20 @@ struct RobiConfigData {
     std::string custom_prompt;
     std::vector<RobiKid> kids;
 
+    // Optional Motion Kit (PCA9685 + FS90R wheels + GH-S37D arms + TCRT5000 cliff)
+    std::string motion_mode = "auto";        // "auto" | "full" | "wheels" | "off"
+    std::string motion_cliff_mode = "auto";  // "auto" | "on" | "off"
+    int motion_speed = 65;                   // 25..100
+    bool motion_invert_left = false;
+    bool motion_invert_right = false;
+    int motion_left_trim = 0;                // -100..100
+    int motion_right_trim = 0;               // -100..100
+
     bool HasSameSessionParams(const RobiConfigData& o) const {
         if (bot_name != o.bot_name || gemini_key != o.gemini_key ||
             preferred_model != o.preferred_model || persona_mode != o.persona_mode ||
             voice != o.voice || language != o.language ||
+            motion_mode != o.motion_mode ||
             custom_topics != o.custom_topics || custom_prompt != o.custom_prompt ||
             kids.size() != o.kids.size()) {
             return false;

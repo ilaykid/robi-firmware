@@ -1,4 +1,5 @@
 #include "robi_config.h"
+#include "robi_motion.h"
 #include "robi_utf8.h"
 
 #include <cJSON.h>
@@ -275,6 +276,22 @@ int SafeGetInt(const cJSON* obj, const char* key, int def) {
     return def;
 }
 
+bool SafeGetBool(const cJSON* obj, const char* key, bool def) {
+    const cJSON* it = cJSON_GetObjectItemCaseSensitive(obj, key);
+    if (cJSON_IsBool(it)) {
+        return cJSON_IsTrue(it);
+    }
+    return def;
+}
+
+bool IsValidMotionMode(const std::string& m) {
+    return m == "auto" || m == "full" || m == "wheels" || m == "off";
+}
+
+bool IsValidCliffMode(const std::string& m) {
+    return m == "auto" || m == "on" || m == "off";
+}
+
 bool IsValidTheme(const std::string& t) {
     return t == "cyber_cyan" || t == "solar_gold" || t == "emerald_matrix" ||
            t == "cosmic_violet" || t == "coral_cute";
@@ -372,58 +389,63 @@ uint32_t RobiConfig::ParseHexColor(const std::string& s, uint32_t fallback) {
 }
 
 void RobiConfig::EnsureLoaded() {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (loaded_) return;
-    loaded_ = true;
+    RobiConfigData cfg_copy;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (loaded_) return;
+        loaded_ = true;
 
-    // 1. Load existing NVS config if present
-    nvs_handle_t h = 0;
-    if (nvs_open(kNvsNsCfg, NVS_READONLY, &h) == ESP_OK) {
-        size_t req = 0;
-        if (nvs_get_blob(h, kNvsKeyJson, nullptr, &req) == ESP_OK && req > 0 &&
-            req <= kMaxConfigJsonBytes) {
-            std::string raw(req, '\0');
-            if (nvs_get_blob(h, kNvsKeyJson, raw.data(), &req) == ESP_OK) {
-                std::string ssid, pass, err;
-                ParseIntoLocked(raw, false, ssid, pass, err);
+        // 1. Load existing NVS config if present
+        nvs_handle_t h = 0;
+        if (nvs_open(kNvsNsCfg, NVS_READONLY, &h) == ESP_OK) {
+            size_t req = 0;
+            if (nvs_get_blob(h, kNvsKeyJson, nullptr, &req) == ESP_OK && req > 0 &&
+                req <= kMaxConfigJsonBytes) {
+                std::string raw(req, '\0');
+                if (nvs_get_blob(h, kNvsKeyJson, raw.data(), &req) == ESP_OK) {
+                    std::string ssid, pass, err;
+                    ParseIntoLocked(raw, false, ssid, pass, err);
+                }
             }
+            nvs_close(h);
         }
-        nvs_close(h);
-    }
 
-    // 2. Check raw flash 0x010000 ("ROBICFG1") provisioned by WebSerial Wizard
-    TryImportFlashSectorLocked();
+        // 2. Check raw flash 0x010000 ("ROBICFG1") provisioned by WebSerial Wizard
+        TryImportFlashSectorLocked();
 
-    // 2a. Auto-heal inaudible ES8311 speaker volume (<= 25% = -64..-77 dB on ES8311 DAC, caused by legacy RTL range slider)
-    if (data_.volume <= 25) {
-        ESP_LOGW(TAG, "Healing inaudible ES8311 speaker volume (%d%% -> 80%%)", data_.volume);
-        data_.volume = 80;
-        SaveConfigToNvsLocked(SerializeLocked(false));
-    }
-
-    // 2b. Ensure WifiStation pins to each scanned BSSID in connect_queue_ and install DHCP failover guard
-    nvs_handle_t wifi_h = 0;
-    if (nvs_open("wifi", NVS_READWRITE, &wifi_h) == ESP_OK) {
-        uint8_t rem = 0;
-        if (nvs_get_u8(wifi_h, "remember_bssid", &rem) != ESP_OK || rem != 1) {
-            nvs_set_u8(wifi_h, "remember_bssid", 1);
-            nvs_commit(wifi_h);
+        // 2a. Auto-heal inaudible ES8311 speaker volume (<= 25% = -64..-77 dB on ES8311 DAC, caused by legacy RTL range slider)
+        if (data_.volume <= 25) {
+            ESP_LOGW(TAG, "Healing inaudible ES8311 speaker volume (%d%% -> 80%%)", data_.volume);
+            data_.volume = 80;
+            SaveConfigToNvsLocked(SerializeLocked(false));
         }
-        nvs_close(wifi_h);
-    }
-    InstallSmartWifiDhcpGuard();
 
-    // 3. Load persistent memories and daily model usage (with UTF-8 self-healing & legacy migration)
-    LoadMemoriesFromNvsLocked();
-    LoadUsageFromNvsLocked();
-    if (active_scope_.empty()) {
-        active_scope_ = EffectiveScopeLocked();
-    }
+        // 2b. Ensure WifiStation pins to each scanned BSSID in connect_queue_ and install DHCP failover guard
+        nvs_handle_t wifi_h = 0;
+        if (nvs_open("wifi", NVS_READWRITE, &wifi_h) == ESP_OK) {
+            uint8_t rem = 0;
+            if (nvs_get_u8(wifi_h, "remember_bssid", &rem) != ESP_OK || rem != 1) {
+                nvs_set_u8(wifi_h, "remember_bssid", 1);
+                nvs_commit(wifi_h);
+            }
+            nvs_close(wifi_h);
+        }
+        InstallSmartWifiDhcpGuard();
 
-    ESP_LOGI(TAG, "Loaded config: bot='%s', mode='%s', model='%s', voice='%s', lang='%s', theme='%s', kids=%u, key=%s",
-             data_.bot_name.c_str(), data_.persona_mode.c_str(), data_.preferred_model.c_str(), data_.voice.c_str(),
-             data_.language.c_str(), data_.theme.c_str(), static_cast<unsigned>(data_.kids.size()),
-             data_.gemini_key.empty() ? "EMPTY" : "SET");
+        // 3. Load persistent memories and daily model usage (with UTF-8 self-healing & legacy migration)
+        LoadMemoriesFromNvsLocked();
+        LoadUsageFromNvsLocked();
+        if (active_scope_.empty()) {
+            active_scope_ = EffectiveScopeLocked();
+        }
+
+        ESP_LOGI(TAG, "Loaded config: bot='%s', mode='%s', model='%s', voice='%s', lang='%s', theme='%s', kids=%u, key=%s",
+                 data_.bot_name.c_str(), data_.persona_mode.c_str(), data_.preferred_model.c_str(), data_.voice.c_str(),
+                 data_.language.c_str(), data_.theme.c_str(), static_cast<unsigned>(data_.kids.size()),
+                 data_.gemini_key.empty() ? "EMPTY" : "SET");
+        cfg_copy = data_;
+    }
+    robi::RobiMotionService::GetInstance().ApplyConfig(cfg_copy);
 }
 
 void RobiConfig::TryImportFlashSectorLocked() {
@@ -598,6 +620,30 @@ bool RobiConfig::ParseIntoLocked(const std::string& json_str, bool keep_existing
         next.custom_prompt = robi::Utf8SafeTruncate(SafeGetStr(root, "custom_prompt", ""), 1200);
     }
 
+    std::string m_mode = SafeGetStr(root, "motion_mode", next.motion_mode);
+    if (IsValidMotionMode(m_mode)) {
+        next.motion_mode = m_mode;
+    }
+    std::string m_cliff = SafeGetStr(root, "motion_cliff_mode", next.motion_cliff_mode);
+    if (IsValidCliffMode(m_cliff)) {
+        next.motion_cliff_mode = m_cliff;
+    }
+    if (cJSON_HasObjectItem(root, "motion_speed")) {
+        next.motion_speed = std::clamp(SafeGetInt(root, "motion_speed", next.motion_speed), 25, 100);
+    }
+    if (cJSON_HasObjectItem(root, "motion_invert_left")) {
+        next.motion_invert_left = SafeGetBool(root, "motion_invert_left", next.motion_invert_left);
+    }
+    if (cJSON_HasObjectItem(root, "motion_invert_right")) {
+        next.motion_invert_right = SafeGetBool(root, "motion_invert_right", next.motion_invert_right);
+    }
+    if (cJSON_HasObjectItem(root, "motion_left_trim")) {
+        next.motion_left_trim = std::clamp(SafeGetInt(root, "motion_left_trim", next.motion_left_trim), -100, 100);
+    }
+    if (cJSON_HasObjectItem(root, "motion_right_trim")) {
+        next.motion_right_trim = std::clamp(SafeGetInt(root, "motion_right_trim", next.motion_right_trim), -100, 100);
+    }
+
     wifi_ssid_out = robi::Utf8SafeTruncate(SafeGetStr(root, "wifi_ssid", ""), 64);
     wifi_pass_out = SafeGetStr(root, "wifi_pass", "");
 
@@ -683,6 +729,13 @@ std::string RobiConfig::SerializeLocked(bool mask_api_key) const {
     cJSON_AddItemToObject(root, "custom_topics", topics);
 
     cJSON_AddStringToObject(root, "custom_prompt", data_.custom_prompt.c_str());
+    cJSON_AddStringToObject(root, "motion_mode", data_.motion_mode.c_str());
+    cJSON_AddStringToObject(root, "motion_cliff_mode", data_.motion_cliff_mode.c_str());
+    cJSON_AddNumberToObject(root, "motion_speed", data_.motion_speed);
+    cJSON_AddBoolToObject(root, "motion_invert_left", data_.motion_invert_left);
+    cJSON_AddBoolToObject(root, "motion_invert_right", data_.motion_invert_right);
+    cJSON_AddNumberToObject(root, "motion_left_trim", data_.motion_left_trim);
+    cJSON_AddNumberToObject(root, "motion_right_trim", data_.motion_right_trim);
 
     cJSON* kids = cJSON_CreateArray();
     for (const auto& k : data_.kids) {
@@ -774,6 +827,7 @@ bool RobiConfig::HasKids() const {
 bool RobiConfig::UpdateFromJson(const std::string& json_str, bool from_flash_sector,
                                 std::string& err_out, bool* session_params_changed_out) {
     std::function<void()> reload_cb;
+    RobiConfigData cfg_copy;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         RobiConfigData before = data_;
@@ -794,7 +848,9 @@ bool RobiConfig::UpdateFromJson(const std::string& json_str, bool from_flash_sec
             return false;
         }
         reload_cb = ui_reload_cb_;
+        cfg_copy = data_;
     }
+    robi::RobiMotionService::GetInstance().ApplyConfig(cfg_copy);
     if (reload_cb) {
         reload_cb();
     }
@@ -1544,6 +1600,45 @@ std::string RobiConfig::BuildSystemPrompt() const {
             }
             p += "</שיחה_אחרונה>\n";
             break;
+        }
+    }
+
+    auto& motion = robi::RobiMotionService::GetInstance();
+    if (motion.IsActive()) {
+        const bool has_wheels = motion.HasWheels();
+        const bool has_arms = motion.HasArms();
+        if (data_.language == "en-US") {
+            p += "\n<physical_body_capabilities>\n"
+                 "You currently have an active motorized body connected! Use these tools naturally when asked to move, turn, dance, or wave, or sparingly for joyful body language:\n";
+            if (has_wheels) {
+                p += "- `move_robot(direction, duration_ms, speed_pct)`: drive `forward` or `backward` (`300..1500` ms). Safety cliff sensors automatically brake before table edges.\n"
+                     "- `turn_robot(direction, degrees, speed_pct)`: rotate `left` or `right` by `15..360` degrees using your onboard gyroscope.\n"
+                     "- `stop_robot()`: halt all wheel movement immediately.\n";
+            }
+            if (has_arms || has_wheels) {
+                p += "- `perform_emote(gesture)`: express physical gestures (`wave`, `happy_dance`, `celebrate`, `shrug`, `wiggle`";
+                if (has_arms) {
+                    p += ", `arms_up`, `arms_down`";
+                }
+                p += ").\n";
+            }
+            p += "</physical_body_capabilities>\n";
+        } else {
+            p += "\n<יכולות_גוף_ותנועה_פיזית>\n"
+                 "מחוברת אליך כעת ערכת תנועה פיזית פעילה! הפעל את הכלים האלה כשמבקשים ממך לזוז, להסתובב, לנופף לשלום או לרקוד, או מדי פעם לשפת גוף חיה:\n";
+            if (has_wheels) {
+                p += "- `move_robot(direction, duration_ms, speed_pct)`: נסיעה `forward` (קדימה) או `backward` (אחורה) למשך `300..1500` מ״ש. חיישן קצה השולחן יעצור אוטומטית לפני נפילה.\n"
+                     "- `turn_robot(direction, degrees, speed_pct)`: סיבוב מדויק `left` (שמאלה) או `right` (ימינה) בזווית של `15..360` מעלות בעזרת הג׳יירוסקופ.\n"
+                     "- `stop_robot()`: עצירה מיידית של הגלגלים.\n";
+            }
+            if (has_arms || has_wheels) {
+                p += "- `perform_emote(gesture)`: ביצוע מחוות גוף (`wave` שלום, `happy_dance` ריקוד שמח, `celebrate` חגיגה, `shrug` משיכת כתפיים, `wiggle` נענוע";
+                if (has_arms) {
+                    p += ", `arms_up` הרמת ידיים, `arms_down` הורדת ידיים";
+                }
+                p += ").\n";
+            }
+            p += "</יכולות_גוף_ותנועה_פיזית>\n";
         }
     }
 

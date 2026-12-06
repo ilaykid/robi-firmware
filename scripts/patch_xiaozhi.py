@@ -54,7 +54,8 @@ must_replace(
     '            "assets.cc"\n            "main.cc"\n'
     '            "robi/robi_config.cc"\n'
     '            "robi/robi_gemini_live.cc"\n'
-    '            "robi/robi_http_portal.cc"\n            )',
+    '            "robi/robi_http_portal.cc"\n'
+    '            "robi/robi_motion.cc"\n            )',
 )
 must_replace(
     main_cmake,
@@ -160,6 +161,7 @@ must_replace(
     '#include "robi/robi_games.h"\n'
     '#include "robi/robi_gemini_live.h"\n'
     '#include "robi/robi_imu.h"\n'
+    '#include "robi/robi_motion.h"\n'
     '#include "robi/robi_sfx.h"\n',
 )
 robi_ui = (Path(__file__).resolve().parent / "robi_ui.inc").read_text(encoding="utf-8")
@@ -226,7 +228,8 @@ must_replace(
     board_cc,
     "        InitializeAxp2101();\n",
     "        InitializeAxp2101();\n"
-    "        robi::RobiImuService::GetInstance().Initialize(i2c_bus_);\n",
+    "        robi::RobiImuService::GetInstance().Initialize(i2c_bus_);\n"
+    "        robi::RobiMotionService::GetInstance().Initialize();\n",
 )
 must_replace(
     board_cc,
