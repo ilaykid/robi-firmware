@@ -109,7 +109,7 @@ void RobiMotionService::Stop(const char* reason) {
 bool RobiMotionService::ProbeAndStartLocked() {
     if (i2c_bus_ == nullptr) {
         i2c_master_bus_config_t bus_cfg = {};
-        bus_cfg.i2c_port = I2C_NUM_AUTO;
+        bus_cfg.i2c_port = I2C_NUM_1;  // Waveshare internal peripherals use I2C_NUM_0; I2C_NUM_1 is free on ESP32-S3
         bus_cfg.sda_io_num = kSdaPin;
         bus_cfg.scl_io_num = kSclPin;
         bus_cfg.clk_source = I2C_CLK_SRC_DEFAULT;
