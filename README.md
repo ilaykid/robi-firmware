@@ -1,30 +1,31 @@
 <p align="center">
   <strong>🌐 Language:</strong>
-  <a href="#heyrobi--open-source-zero-server-ai-voice-robot-for-kids">🇬🇧 English</a> •
+  <a href="#kozi-formerly-heyrobi--open-source-zero-server-ai-voice-robot-for-kids">🇬🇧 English</a> •
   <a href="#hebrew-readme">🇮🇱 עברית (Hebrew)</a> •
   <a href="https://ilaykid.github.io/robi-firmware/">🚀 Launch 1-Click Browser Setup Wizard</a>
 </p>
 
-# HeyRobi 🤖 — Open-Source Zero-Server AI Voice Robot for Kids
+# Kozi (formerly HeyRobi) 🤖 — Open-Source Zero-Server AI Voice Robot for Kids
 
 <p align="center">
-  <img src="docs/hero-preview.jpg" alt="HeyRobi Round Touch AMOLED Face" width="480" />
+  <img src="case/Kozi_MiniBot/renders/minibot_01_hero_views.png" alt="Kozi Mini-Bot 3D-Printable AI Voice Robot" width="520" />
 </p>
 
-**HeyRobi** turns a `Waveshare ESP32-S3-Touch-AMOLED-1.75` round touchscreen board and a 3D-printable desktop enclosure into a smart, kid-safe, personalized AI voice companion — **connecting directly to Google Gemini Live (`Gemini 3.8 Live`) over home WiFi, with zero server, zero Docker, and zero PC required!**
+**Kozi** *(formerly HeyRobi)* turns a `Waveshare ESP32-S3-Touch-AMOLED-1.75` round touchscreen board and a 3D-printable desktop enclosure into a smart, kid-safe, personalized AI voice robot — **connecting directly to Google Gemini Live (`Gemini 4 Live`) over home WiFi, with zero server, zero Docker, and zero PC required!**
 
 👉 **[Open the 1-Click Browser Setup & WebSerial Flasher](https://ilaykid.github.io/robi-firmware/)**
 
 ---
 
-## ✨ What Makes HeyRobi Special?
+## ✨ What Makes Kozi Special?
 
 - **100% Zero-Server On-Device Architecture:** The `ESP32-S3` connects directly over an encrypted `TLS/SSL` WebSocket to `Google Gemini Live`, streaming `16kHz` microphone PCM up and playing smooth `24kHz` native Gemini audio down through a `512KB PSRAM` jitter ring buffer — no Python backend, no relay cloud, and no always-on computer.
 - **Gemini 4 Live + Automatic Model Failover & Free-Tier Tracker:** Built-in support for `gemini-4-live` as the primary model (ultra-fast ~0.39s voice response) with automatic failover to `gemini-3.8-live` and `Gemini 2.5 Flash Native Audio`, plus a live daily Free Tier usage monitor in the local Parent Portal.
 - **1-Click Browser Setup Wizard (WebSerial — No Coding Needed):** No `Python`, no `ESP-IDF`, and no compiling required. Open the [Browser Setup Wizard in Chrome/Edge](https://ilaykid.github.io/robi-firmware/), preview voices live in your browser (with animated lip-sync!), choose from **5 robot face styles × 5 neon color themes** (25 combinations), configure kid profiles & custom topics, enter your home WiFi, and flash over USB-C in one click.
 - **Wireless Local Parent Portal (`http://robi.local`):** After the initial USB-C flash, you never need a cable again — HeyRobi hosts a local web dashboard on your home LAN so parents can change voice, language (`en-US` / `he-IL`), preferred AI model, face style & colors, kid profiles, volume, brightness, or API key directly from their phone with instant live updates on the robot's screen.
 - **Personalized Kid Profiles (`0–3` Kids):** Each child gets a color-coded touch button on the round AMOLED screen that opens 4 custom age-tailored activity buttons, plus parent-defined topics and interests woven naturally into conversations.
-- **Persistent On-Chip Memory (`NVS`):** HeyRobi remembers important facts your kids share across sessions and power cycles, stored strictly inside the device's local `Flash` memory at home — parents can inspect or wipe memories anytime.
+- **Built-In Touch & Motion Arcade (`Heads Up!` & Live AI Trivia):** Swipe sideways on the round AMOLED screen to play offline **Heads Up!** forehead charades (using the built-in `IMU` tilt sensor) or live AI-generated **Screen Trivia** (solo or 2-player head-to-head) with zero duplicate questions.
+- **30+ Google Studio Voices & Persistent On-Chip Memory (`NVS`):** Preview 30+ expressive Studio Voices live in the browser with lip-sync; Kozi remembers important facts your kids share across sessions and power cycles, stored strictly inside the device's local `Flash` memory at home — parents can inspect or wipe memories anytime.
 
 ---
 
@@ -38,7 +39,7 @@ You can build HeyRobi with zero soldering by printing the open-source `STL` encl
 |-----------|--------------------|-------|
 | **1. Dev Board + Round Touch AMOLED + Speaker (+ Recommended Battery)** | [**Search `Waveshare ESP32-S3-Touch-AMOLED-1.75` on AliExpress ↗**](https://s.click.aliexpress.com/e/_c3G1rMOJ) | Opens an AliExpress product search (affiliate link). **Strongly recommended:** choose the bare board (`SKU 31261`, *without* the metal housing) in the **`With Speaker & Battery`** bundle so it fits straight into the HeyRobi enclosure. |
 | **2. Rechargeable Battery (only if not bundled)** | [**Search Board & Compatible `LiPo 3.7V MX1.25` Battery on AliExpress ↗**](https://s.click.aliexpress.com/e/_c3G1rMOJ) | Recommended size up to `50×15×31 mm` (e.g., `103040` / `603040` / `803040` with protected 1S `MX1.25mm` 2-pin connector — **verify polarity**!). HeyRobi also runs great continuously over USB-C without a battery. |
-| **3. 3D-Printable HeyRobi Enclosure** | **DIY 3D Print:** `STL` + parametric `OpenSCAD` source in [`case/Robi_v4/`](case/Robi_v4/README.md) | Includes front/back head, body with speaker grille, ears, antenna, side button pins, weighted base, and desktop stand — prints support-free (~136g PLA) and assembles with standard `M2`/`M3` screws, no soldering required. |
+| **3. 3D-Printable Kozi Enclosure** | **Recommended (Compact Mini-Bot):** Multi-plate `.3mf` + `STL` + `STEP` in [`case/Kozi_MiniBot/`](case/Kozi_MiniBot/README.md) (`~51.5g` PLA, ~10.2 cm tall, support-free)<br>**Classic Tall Edition:** `STL` + `OpenSCAD` in [`case/Robi_v4/`](case/Robi_v4/README.md) (`~136g` PLA) | Prints completely support-free and assembles in minutes with standard `M2` screws — zero soldering required. |
 
 ---
 
@@ -115,7 +116,9 @@ robi-firmware/
 │   ├── patch_xiaozhi.py         # Patches xiaozhi-esp32 v2.5.2 into standalone HeyRobi & strips third-party clouds
 │   └── robi_ui.inc              # Clean display UI include hook for the Waveshare board
 ├── assets/                      # Noto Sans (Latin + Hebrew) font binary + emotion face sprites
-├── case/Robi_v4/                # 3D-printable enclosure (STL + OpenSCAD) & assembly guide
+├── case/
+│   ├── Kozi_MiniBot/            # Compact Mini-Bot 3D enclosure (ready-to-print .3mf, STL, STEP & renders)
+│   └── Robi_v4/                 # Classic tall 3D-printable enclosure (STL + OpenSCAD) & assembly guide
 └── .github/workflows/build.yml  # Automated ESP-IDF v6.1 firmware CI build + GitHub Pages deployment
 ```
 
@@ -155,26 +158,27 @@ Hardware drivers and audio foundation are gratefully built on top of the awesome
 <div dir="rtl">
 
 <p align="center">
-  <a href="#heyrobi--open-source-zero-server-ai-voice-robot-for-kids">🇬🇧 חזרה לגרסה באנגלית (Back to English)</a> •
+  <a href="#kozi-formerly-heyrobi--open-source-zero-server-ai-voice-robot-for-kids">🇬🇧 חזרה לגרסה באנגלית (Back to English)</a> •
   <a href="https://ilaykid.github.io/robi-firmware/?lang=he">🚀 כניסה לאשף ההתקנה בעברית</a>
 </p>
 
-# HeyRobi 🤖 — רובוט AI קולי לילדים בקוד פתוח (ללא שרת!)
+# קוזי (`Kozi`, לשעבר `HeyRobi`) 🤖 — רובוט AI קולי לילדים בקוד פתוח (אפס שרתים!)
 
-**HeyRobi** הופך לוח `Waveshare ESP32-S3-Touch-AMOLED-1.75` עם מסך מגע עגול ומארז מודפס בתלת־ממד לחבר AI קולי חכם, בטוח ומותאם אישית לילדים — **בחיבור ישיר ל-Google Gemini Live (`Gemini 4 Live`) מעל ה-WiFi הביתי, ללא שום צורך בשרת, ב-Docker או במחשב דולק!**
+**קוזי (`Kozi`)** הופך לוח `Waveshare ESP32-S3-Touch-AMOLED-1.75` עם מסך מגע עגול ומארז מודפס בתלת־ממד לעוזר שיחות לייב קולי חכם, בטוח ומותאם אישית לילדים — **בחיבור ישיר ל-Google Gemini Live (`Gemini 4 Live`) מעל ה-WiFi הביתי, ללא שום צורך בשרת, ב-Docker או במחשב דולק!**
 
 👉 **[כניסה לאשף ההתקנה והעיצוב בדפדפן בעברית (WebSerial Wizard)](https://ilaykid.github.io/robi-firmware/?lang=he)**
 
 ---
 
-## ✨ מה הופך את HeyRobi למיוחד?
+## ✨ מה הופך את קוזי למיוחד?
 
 - **אפס שרתים (Zero-Server On-Device):** בקר ה-`ESP32-S3` מתחבר ישירות ב-WebSocket מוצפן (`TLS/SSL`) אל `Google Gemini Live` עם אודיו דו-כיווני חי ב-`24kHz` ובאפר `512KB PSRAM` חלק וללא קטיעות.
 - **תמיכה ב-Gemini 4 Live ומעקב מכסה יומית חינמית:** תמיכה מובנית ב-`gemini-4-live` כמודל ראשי (תגובה מהירה פי 3, ~0.39 שניות) עם תמיכה מלאה בעברית (`he-IL`) ובאנגלית (`en-US`), לצד גיבוי אוטומטי (`Failover`) ל-`gemini-3.8-live` ול-`Gemini 2.5 Flash Native Audio`, ומד ניצול מכסה יומית חי בפורטל ההורים.
 - **אשף התקנה מלא בדפדפן בלחיצה אחת (WebSerial Wizard):** אין צורך להתקין `Python`, `ESP-IDF` או לקמפל קוד. פותחים את [אשף ההתקנה ב-Chrome/Edge](https://ilaykid.github.io/robi-firmware/?lang=he), בוחרים קול (כולל השמעת דגימה חיה בדפדפן!), בוחרים עיצוב פנים מתוך 5 סגנונות × 5 ערכות ניאון, מגדירים את שמות הילדים ותחומי העניין שלהם, מזינים WiFi ביתי וצורבים בלחיצה אחת בכבל USB-C!
 - **ממשק ניהול אלחוטי להורים מהבית (`http://robi.local`):** אחרי ההתקנה הראשונית אין צורך לחבר כבל לעולם — רובי מריץ פורטל ניהול מקומי ברשת הביתית שמאפשר לשנות קול, מודל AI מועדף, עיצוב פנים, פרופילי ילדים, עוצמת שמע, בהירות ומפתח API ישירות מהטלפון עם עדכון חי מיידי על המסך.
 - **פרופילי ילדים מותאמים אישית (0–3 ילדים):** לכל ילד/ה כפתור צבעוני על המסך העגול שנפתח ל-4 פעילויות מותאמות לגיל, פלוס נושאי שיחה ותחומי עניין מותאמים אישית שההורים מגדירים.
-- **זיכרון שיחה מתמשך (`NVS`) על גבי השבב:** רובי זוכר עובדות חשובות שהילדים סיפרו לו בין שיחות וכיבויים, שומר אותן אך ורק בזיכרון ה-`Flash` הפנימי של המכשיר בבית, ומאפשר להורים לצפות בזיכרונות או למחוק אותם בכל עת.
+- **משחקי מגע ותנועה מובנים (`Heads Up!` וטריוויה חיה):** החלקה הצידה על המסך העגול פותחת משחק ניחושים על המצח (`Heads Up!` עם חיישן תנועה `IMU`) ומשחק טריוויה חי שנוצר בזמן אמת (יחיד או דו־קרב בין שני ילדים) ללא חזרה על שאלות.
+- **מעל 30 קולות `Google Studio` וזיכרון שיחה מתמשך (`NVS`) על השבב:** השמעה חיה של הקולות בדפדפן לפני הצריבה; קוזי זוכר עובדות חשובות שהילדים סיפרו לו בין שיחות וכיבויים, שומר אותן אך ורק בזיכרון ה-`Flash` הפנימי בבית, ומאפשר להורים לצפות בזיכרונות או למחוק אותם בכל עת.
 
 ---
 
@@ -186,7 +190,7 @@ Hardware drivers and audio foundation are gratefully built on top of the awesome
 |------|--------------------------|-------|
 | **1. לוח פיתוח + מסך מגע עגול + רמקול (+ סוללה מומלצת)** | [**לחיפוש הדגם `Waveshare ESP32-S3-Touch-AMOLED-1.75` ב-AliExpress ↗**](https://s.click.aliexpress.com/e/_c3G1rMOJ) | הקישור מוביל לחיפוש המוצר ב-AliExpress (קישור שותפים). **מומלץ מאוד לבחור באפשרות הבאנדל שכוללת רמקול וסוללה (`With Speaker & Battery`)** ולוודא שבוחרים בלוח החשוף (ללא קופסת מתכת חיצונית) כדי שייכנס בול למארז של רובי. |
 | **2. סוללה נטענת בנפרד (רק אם לא הזמנתם באנדל עם סוללה)** | [**לחיפוש הלוח והסוללה התואמת (`LiPo 3.7V MX1.25`) ב-AliExpress ↗**](https://s.click.aliexpress.com/e/_c3G1rMOJ) | מידה מומלצת עד `50×15×31 מ"מ` (`103040` / `603040` / `803040` עם מחבר `MX1.25mm` — **בדקו קוטביות!**). רובי עובד מצוין גם בחיבור קבוע לכבל USB-C ללא סוללה! |
-| **3. מארז רובי מודפס בתלת־ממד** | **אפשרות א' (הדפסה עצמית):** קבצי `STL` + `OpenSCAD` בתיקייה [`case/Robi_v4/`](case/Robi_v4/README.md#hebrew-guide)<br>**אפשרות ב' (הזמנת מארז מודפס בארץ):** *(בקרוב — קישור ישיר להזמנת מארז מודפס איכותי במשלוח בארץ)* | כולל גוף קדמי/אחורי, אוזניות/אנטנה, כפתורי צד ובסיס יציב — מודפס ללא תמיכות ונסגר בברגים פשוטים ללא צורך בהלחמה. |
+| **3. מארז קוזי מודפס בתלת־ממד** | **דגם מומלץ (`Mini-Bot` קומפקטי):** קובץ `.3mf` מוכן + `STL` + `STEP` בתיקייה [`case/Kozi_MiniBot/`](case/Kozi_MiniBot/README.md) (`~51.5g` פילמנט, כ־10.2 ס״מ גובה)<br>**דגם גבוה קלאסי (`v4`):** קבצי `STL` + `OpenSCAD` בתיקייה [`case/Robi_v4/`](case/Robi_v4/README.md#hebrew-guide) | מודפס נקי לחלוטין ללא תמיכות ונסגר בברגי `M2` פשוטים תוך דקות — ללא הלחמות. |
 
 ---
 

@@ -1,4 +1,4 @@
-name: Build HeyRobi Firmware & Deploy Setup Wizard
+name: Build Kozi (HeyRobi) Firmware & Deploy Setup Wizard
 
 on:
   push:
@@ -17,6 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       fw: ${{ steps.check.outputs.fw }}
+      docs: ${{ steps.check.outputs.docs }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,10 +27,18 @@ jobs:
         run: |
           if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
             echo "fw=true" >> "$GITHUB_OUTPUT"
-          elif git diff --name-only HEAD~1 HEAD 2>/dev/null | grep -qE '^(firmware/|scripts/|assets/)'; then
-            echo "fw=true" >> "$GITHUB_OUTPUT"
+            echo "docs=true" >> "$GITHUB_OUTPUT"
           else
-            echo "fw=false" >> "$GITHUB_OUTPUT"
+            if git diff --name-only HEAD~1 HEAD 2>/dev/null | grep -qE '^(firmware/|scripts/|assets/)'; then
+              echo "fw=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "fw=false" >> "$GITHUB_OUTPUT"
+            fi
+            if git diff --name-only HEAD~1 HEAD 2>/dev/null | grep -qE '^docs/'; then
+              echo "docs=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "docs=false" >> "$GITHUB_OUTPUT"
+            fi
           fi
 
   build:
@@ -86,7 +95,7 @@ jobs:
 
   deploy-wizard-pages:
     name: Deploy WebSerial Wizard + Binaries to GitHub Pages
-    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && (needs.changes.outputs.fw == 'true' || needs.changes.outputs.docs == 'true') && (needs.build.result == 'success' || needs.build.result == 'skipped')
     needs: [changes, build]
     runs-on: ubuntu-latest
     permissions:
@@ -120,9 +129,11 @@ jobs:
             cp "artifacts/heyrobi-firmware-hiesp/robi-app-hiesp_${ROBI_VERSION}.bin" _site/firmware/robi-app-hiesp.bin
             (cd _site/firmware && sha256sum *.bin > SHA256SUMS.txt)
           else
-            gh release download "v${ROBI_VERSION}" --pattern "robi-*.bin" --dir _site/firmware
-            mv "_site/firmware/robi-app-heyrobby_${ROBI_VERSION}.bin" _site/firmware/robi-app-heyrobby.bin
-            mv "_site/firmware/robi-app-hiesp_${ROBI_VERSION}.bin" _site/firmware/robi-app-hiesp.bin
+            echo "Reusing live pre-built firmware binaries from GitHub Pages..."
+            PAGES_BASE="https://ilaykid.github.io/robi-firmware/firmware"
+            for f in robi-full-heyrobby.bin robi-full-hiesp.bin robi-app-heyrobby.bin robi-app-hiesp.bin; do
+              curl -fsSL --retry 3 "${PAGES_BASE}/${f}" -o "_site/firmware/${f}"
+            done
             (cd _site/firmware && sha256sum *.bin > SHA256SUMS.txt)
           fi
           touch _site/.nojekyll
