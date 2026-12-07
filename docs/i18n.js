@@ -38,7 +38,7 @@ export const I18N = {
     optModel4: "Gemini 4 Live — Ultra-Fast Next-Gen Native Voice (~0.39s)",
     optModel38: "Gemini 3.8 Live — Proven Multilingual Fallback (en-US / he-IL)",
     optModel25: "Gemini 2.5 Flash Native Audio — Secondary Fast Fallback",
-    s1ModelNoteHtml: "Google's Free Tier includes roughly ~45 minutes of active net voice talk time per day (up to 500 sessions / 1,000,000 tokens, resetting daily at Google). You can monitor estimated daily usage in HeyRobi's local Parent Portal (<code>http://robi.local</code>).",
+    s1ModelNoteHtml: 'Google\'s Free Tier includes roughly ~45 minutes of active net voice talk time per day (up to 500 sessions / 1,000,000 tokens, resetting daily at Google). You can monitor estimated daily usage in Kozi\'s local Parent Portal (<code>http://robi.local</code>).<br /><strong>ℹ️ Privacy note (Free vs. Paid Tier):</strong> Under Google\'s <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener">Gemini API Terms</a>, Google may use data sent on the <strong>Free Tier</strong> to improve its products (including human review). Parents who want to opt out of model training can enable Billing (<strong>Paid Tier</strong>) on the same API key in Google AI Studio — Paid Tier data is not used to train Google\'s models.',
     navNextVoice: "Next: Name & Voice →",
 
     // Step 2
@@ -323,7 +323,7 @@ export const I18N = {
     optModel4: "Gemini 4 Live — הדור החדש, תגובה מהירה פי 3 (~0.39 שנ')",
     optModel38: "Gemini 3.8 Live — יציב ומוכח עם עברית מובנית (he-IL)",
     optModel25: "Gemini 2.5 Flash Native Audio — מודל גיבוי מהיר",
-    s1ModelNoteHtml: "במסלול החינמי של Google (Free Tier) יש מכסה של כ-45 דקות שיחה נטו ביום (עד 500 סשנים / 1,000,000 טוקנים שמתאפסים אוטומטית אצל Google). ניתן לראות מד מעקב מקומי משוער בפורטל הביתי של רובי (<code>http://robi.local</code>).",
+    s1ModelNoteHtml: 'במסלול החינמי של Google (Free Tier) יש מכסה של כ-45 דקות שיחה נטו ביום (עד 500 סשנים / 1,000,000 טוקנים שמתאפסים אוטומטית אצל Google). ניתן לראות מד מעקב מקומי משוער בפורטל הביתי (<code>http://robi.local</code>).<br /><strong>ℹ️ הבהרת פרטיות להורים (מסלול חינמי מול מסלול בתשלום):</strong> לפי <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener">תנאי השימוש של Gemini API</a>, ב<strong>מסלול החינמי (Free Tier)</strong> גוגל רשאית להשתמש בתוכן השיחות לשיפור המוצרים והמודלים שלה (כולל בדיקה אנושית). הורים שמעדיפים למנוע זאת יכולים להפעיל חיוב (<strong>Paid Tier</strong>) על אותו מפתח ב-Google AI Studio — שם הנתונים אינם משמשים לאימון מודלים.',
     navNextVoice: "המשך לבחירת קול ←",
 
     // Step 2

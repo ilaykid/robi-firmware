@@ -54,6 +54,7 @@ HeyRobi uses a personal `Gemini API` key that any parent can create for free in 
   2. `gemini-3.8-live` — Primary proven multilingual fallback model.
   3. `gemini-2.5-flash-native-audio-preview-12-2025` — Secondary fast fallback model.
 - The local Parent Portal (`http://robi.local`) displays a **live daily usage tracker** estimating minutes, sessions, and tokens used per model.
+- **Privacy choice (Free Tier vs. Paid Tier):** Under Google's [Gemini API Terms](https://ai.google.dev/gemini-api/terms), Google may use content sent on the **Free Tier** to improve its products (including human review). Parents who prefer that conversations are **never** used for model training can enable Billing (**Paid Tier**) on the same API key in Google AI Studio.
 
 ---
 
@@ -205,6 +206,7 @@ Hardware drivers and audio foundation are gratefully built on top of the awesome
   2. `gemini-3.8-live` — מודל גיבוי ראשון (יציב ומוכח עם `he-IL` ו-`en-US`).
   3. `gemini-2.5-flash-native-audio-preview-12-2025` — מודל גיבוי מהיר נוסף.
 - בפורטל ההורים (`http://robi.local`) מופיע **מד ניצול מכסה יומית חי** שמציג בדיוק כמה דקות, סשנים וטוקנים נוצלו היום בכל אחד מהמודלים.
+- **הבהרת פרטיות להורים (חינמי מול `Paid Tier`):** לפי [תנאי השימוש של Gemini API](https://ai.google.dev/gemini-api/terms), ב**מסלול החינמי (`Free Tier`)** גוגל רשאית להשתמש בתוכן השיחות לשיפור מוצריה (כולל בדיקה אנושית). הורים שמעוניינים להימנע מכך יכולים להפעיל חיוב (**`Paid Tier`**) על אותו מפתח ב־`Google AI Studio` — שם הנתונים אינם משמשים לאימון המודלים של גוגל.
 
 ---
 
