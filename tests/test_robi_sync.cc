@@ -509,7 +509,7 @@ void TestSfxSynthAndGamesEngine() {
 
     robi::TriviaEngine tr;
     tr.SeedRng(20261118u);
-    tr.StartOfflineDeck(-1, /*head_to_head=*/true, "לביא", "אורי", /*english=*/false, 8);
+    tr.StartOfflineDeck(-1, /*head_to_head=*/true, "נועם", "מאיה", /*english=*/false, 8);
     assert(tr.IsActive() && tr.phase() == robi::TriviaEngine::Phase::kQuestion);
     assert(tr.total_questions() == 8);
 
@@ -517,13 +517,13 @@ void TestSfxSynthAndGamesEngine() {
     for (size_t qi = 0; qi < 8; ++qi) {
         assert(tr.question_index() == qi);
         assert(tr.CurrentPlayerIndex() == static_cast<int>(qi % 2));
-        assert(tr.CurrentPlayerName() == ((qi % 2 == 0) ? "לביא" : "אורי"));
+        assert(tr.CurrentPlayerName() == ((qi % 2 == 0) ? "נועם" : "מאיה"));
         const auto* q = tr.CurrentQuestion();
         assert(q != nullptr && q->options.size() == 4);
         assert(q->correct_index >= 0 && q->correct_index < 4);
         slot_seen[q->correct_index] = true;
 
-        // Lavi (even turns: 0,2,4,6) answers 3/4 right; Ori (odd turns: 1,3,5,7) answers 4/4 right!
+        // Noam (even turns: 0,2,4,6) answers 3/4 right; Maya (odd turns: 1,3,5,7) answers 4/4 right!
         std::string sc_line = tr.FormatScoreText();
         assert(!sc_line.empty() && IsStrictlyValidUtf8(sc_line));
         assert(sc_line.find(" | ") != std::string::npos);
@@ -549,7 +549,7 @@ void TestSfxSynthAndGamesEngine() {
         }
     }
     assert(tr.score(0) == 3 && tr.score(1) == 4);
-    assert(tr.FormatHeaderText().find("אורי") != std::string::npos);
+    assert(tr.FormatHeaderText().find("מאיה") != std::string::npos);
     assert(IsStrictlyValidUtf8(tr.FormatSummaryBody()));
     int distinct_slots = (slot_seen[0] ? 1 : 0) + (slot_seen[1] ? 1 : 0) +
                          (slot_seen[2] ? 1 : 0) + (slot_seen[3] ? 1 : 0);
@@ -562,12 +562,12 @@ void TestSfxSynthAndGamesEngine() {
         {"שאלה שלישית?", {"נכון3", "לא2", "לא3", "לא4"}, 0},
         {"שאלה רביעית?", {"נכון4", "לא2", "לא3", "לא4"}, 0},
     };
-    tr.StartCustomDeck("כדורגל", custom_qs, 2, false, "לביא", "אורי", false, 4, true);
+    tr.StartCustomDeck("כדורגל", custom_qs, 2, false, "נועם", "מאיה", false, 4, true);
     assert(tr.CurrentQuestion() != nullptr);
     assert(tr.CurrentQuestion()->question == "שאלה ראשונה קבועה?");
     assert(tr.CurrentQuestion()->options[static_cast<size_t>(tr.CurrentQuestion()->correct_index)] == "נכון1");
 
-    tr.BeginLoading("חלל", false, "לביא", "אורי", false);
+    tr.BeginLoading("חלל", false, "נועם", "מאיה", false);
     assert(tr.phase() == robi::TriviaEngine::Phase::kLoading);
     bool timed_out = false;
     for (int i = 0; i < 92; ++i) {
@@ -602,12 +602,12 @@ void TestSfxSynthAndGamesEngine() {
     // Offline Mega-Mix deck should pick 8 completely unseen questions in Round 2!
     robi::TriviaEngine tr_r1;
     tr_r1.SeedRng(1001u);
-    tr_r1.StartOfflineDeck(-1, false, "לביא", "אורי", false, 8);
+    tr_r1.StartOfflineDeck(-1, false, "נועם", "מאיה", false, 8);
     std::vector<std::string> seen_r1;
     for (const auto& item : tr_r1.deck()) seen_r1.push_back(item.question);
     robi::TriviaEngine tr_r2;
     tr_r2.SeedRng(1001u);  // Even with identical RNG seed, avoid_questions forces 8 fresh questions!
-    tr_r2.StartOfflineDeck(-1, false, "לביא", "אורי", false, 8, seen_r1);
+    tr_r2.StartOfflineDeck(-1, false, "נועם", "מאיה", false, 8, seen_r1);
     assert(tr_r2.deck().size() == 8);
     for (const auto& item : tr_r2.deck()) {
         assert(std::find(seen_r1.begin(), seen_r1.end(), item.question) == seen_r1.end());

@@ -4,8 +4,8 @@ export const I18N = {
   en: {
     dir: "ltr",
     langSwitchAria: "Interface language",
-    pageTitle: "HeyRobi — Browser Setup & Customization Wizard",
-    headerTitle: "HeyRobi — Browser Setup & Customization Wizard",
+    pageTitle: "Kozi (HeyRobi) — Browser Setup & Customization Wizard",
+    headerTitle: "Kozi (HeyRobi) — Browser Setup & Customization Wizard",
     headerSubtitle: "Open-source AI voice robot for kids • Direct to Gemini Live • Zero server • No software install",
     privacyBadge: "🔒 100% Local in Browser • Zero Data Sent to Any Server",
     btnExportProfile: "Export Profile",
@@ -208,7 +208,7 @@ export const I18N = {
     stCustomBinSelected: (name) => `Selected local firmware file: ${name}`,
 
     // Defaults
-    defaultRobotName: "Robi",
+    defaultRobotName: "Kozi",
     defaultLanguage: "en-US",
     defaultKidName: "Maya",
     defaultKidInterests: "space, animals, riddles and stories",
@@ -289,8 +289,8 @@ export const I18N = {
   he: {
     dir: "rtl",
     langSwitchAria: "שפת ממשק",
-    pageTitle: "HeyRobi — אשף התקנה ועיצוב אישי בדפדפן",
-    headerTitle: "HeyRobi — אשף התקנה ועיצוב אישי",
+    pageTitle: "קוזי (Kozi) — אשף התקנה ועיצוב אישי בדפדפן",
+    headerTitle: "קוזי (Kozi) — אשף התקנה ועיצוב אישי",
     headerSubtitle: "רובוט AI קולי לילדים בחיבור ישיר ל-Gemini Live • ללא שרת • ללא התקנת תוכנה",
     privacyBadge: "🔒 100% מקומי בדפדפן • אפס מידע נשלח לשרת",
     btnExportProfile: "ייצוא פרופיל",
@@ -493,7 +493,7 @@ export const I18N = {
     stCustomBinSelected: (name) => `נבחר קובץ קושחה מקומי: ${name}`,
 
     // Defaults
-    defaultRobotName: "רובי",
+    defaultRobotName: "קוזי",
     defaultLanguage: "he-IL",
     defaultKidName: "נועה",
     defaultKidInterests: "חלל, חיות, חידות וסיפורים",
