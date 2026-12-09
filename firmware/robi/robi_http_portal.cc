@@ -690,10 +690,10 @@ std::string FormatChatTimestamp(uint32_t ts) {
     std::time_t t = static_cast<std::time_t>(ts);
     std::tm tm_val = {};
     localtime_r(&t, &tm_val);
-    char buf[32];
-    std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d",
-                  tm_val.tm_year + 1900, tm_val.tm_mon + 1, tm_val.tm_mday,
-                  tm_val.tm_hour, tm_val.tm_min);
+    char buf[64] = {};
+    if (std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M", &tm_val) == 0) {
+        return "ללא תאריך";
+    }
     return std::string(buf);
 }
 
