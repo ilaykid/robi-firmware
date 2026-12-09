@@ -20,6 +20,7 @@ Key features:
 """
 import json
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -52,6 +53,7 @@ must_replace(
     main_cmake,
     '            "assets.cc"\n            "main.cc"\n            )',
     '            "assets.cc"\n            "main.cc"\n'
+    '            "robi/robi_chat_log.cc"\n'
     '            "robi/robi_config.cc"\n'
     '            "robi/robi_gemini_live.cc"\n'
     '            "robi/robi_http_portal.cc"\n            )',
@@ -119,6 +121,19 @@ if not found:
     raise SystemExit("build esp32-s3-touch-amoled-1.75 not found in config.json")
 board_cfg.write_text(json.dumps(cfg, indent=4, ensure_ascii=False), encoding="utf-8")
 print("sdkconfig_append:", extra)
+
+# 1b. Split 8MB assets partition into 6MB assets + 2MB circular chats transcript partition
+part_csv = fw / "partitions/v2/16m.csv"
+part_src = part_csv.read_text(encoding="utf-8")
+part_new, n_sub = re.subn(
+    r"(?m)^assets\s*,\s*data\s*,\s*0x82\s*,[^,\r\n]*,\s*8M\s*,?\s*\r?$",
+    "assets,   data, 0x82,    ,        6M,\nchats,    data, 0x83,    ,        2M,",
+    part_src,
+)
+if n_sub != 1:
+    raise SystemExit(f"patch failed: unexpected assets partition entry in {part_csv} (matches={n_sub})")
+part_csv.write_text(part_new, encoding="utf-8")
+print(f"patched {part_csv.relative_to(fw)} (6M assets + 2M chats)")
 
 # 2. Custom Hebrew+Latin font and face assets
 assets_py = fw / "scripts/build_default_assets.py"

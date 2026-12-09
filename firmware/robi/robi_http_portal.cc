@@ -1,4 +1,5 @@
 #include "robi_http_portal.h"
+#include "robi_chat_log.h"
 #include "robi_config.h"
 #include "robi_gemini_live.h"
 #include "robi_imu.h"
@@ -18,16 +19,21 @@
 #include <cJSON.h>
 #include <esp_heap_caps.h>
 #include <esp_log.h>
+#include <esp_sntp.h>
 #include <esp_timer.h>
 #include <esp_wifi.h>
 #include <netinet/in.h>
 #include <ssid_manager.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 #include <wifi_manager.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <string>
 
 #define TAG "RobiPortal"
@@ -134,11 +140,16 @@ esp_err_t HandleConfigPost(httpd_req_t* req) {
 
 esp_err_t HandleStatusGet(httpd_req_t* req) {
     bool include_ui = false;
-    char query_buf[64] = {};
+    char query_buf[128] = {};
     if (httpd_req_get_url_query_str(req, query_buf, sizeof(query_buf)) == ESP_OK) {
         char day_buf[16] = {};
         if (httpd_query_key_value(query_buf, "day", day_buf, sizeof(day_buf)) == ESP_OK) {
             RobiConfig::GetInstance().SyncUsageDay(day_buf);
+        }
+        char ts_buf[24] = {};
+        if (httpd_query_key_value(query_buf, "ts", ts_buf, sizeof(ts_buf)) == ESP_OK) {
+            long long ts_val = std::strtoll(ts_buf, nullptr, 10);
+            RobiChatLog::SyncClockFromUnix(static_cast<int64_t>(ts_val));
         }
         char ui_buf[8] = {};
         if (httpd_query_key_value(query_buf, "ui", ui_buf, sizeof(ui_buf)) == ESP_OK &&
@@ -666,6 +677,214 @@ esp_err_t HandleVoicesGet(httpd_req_t* req) {
     return httpd_resp_send(req, out_json.data(), out_json.size());
 }
 
+std::string FormatScopeLabel(const std::string& scope) {
+    if (scope.rfind("kid:", 0) == 0 && scope.size() > 4) {
+        return scope.substr(4);
+    }
+    if (scope == "kids") return "מצב ילדים";
+    return "עוזר אישי";
+}
+
+std::string FormatChatTimestamp(uint32_t ts) {
+    if (ts == 0) return "ללא תאריך";
+    std::time_t t = static_cast<std::time_t>(ts);
+    std::tm tm_val = {};
+    localtime_r(&t, &tm_val);
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d",
+                  tm_val.tm_year + 1900, tm_val.tm_mon + 1, tm_val.tm_mday,
+                  tm_val.tm_hour, tm_val.tm_min);
+    return std::string(buf);
+}
+
+esp_err_t HandleChatsGet(httpd_req_t* req) {
+    std::string scope_filter;
+    char query_buf[128] = {};
+    if (httpd_req_get_url_query_str(req, query_buf, sizeof(query_buf)) == ESP_OK) {
+        char raw_scope[96] = {};
+        if (httpd_query_key_value(query_buf, "scope", raw_scope, sizeof(raw_scope)) == ESP_OK) {
+            scope_filter = robi::Utf8SafeTruncate(UrlDecode(raw_scope), 48);
+        }
+    }
+
+    auto& chat_log = RobiChatLog::GetInstance();
+    chat_log.EnsureInitialized();
+    const auto stats = chat_log.GetStats();
+    const auto backend = chat_log.GetBackendName();
+    const auto sessions = chat_log.ListSessions(scope_filter, 150);
+
+    cJSON* root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "backend", backend.c_str());
+    cJSON_AddNumberToObject(root, "used_bytes", static_cast<double>(stats.used_bytes));
+    cJSON_AddNumberToObject(root, "total_bytes", static_cast<double>(stats.total_bytes));
+    cJSON_AddNumberToObject(root, "total_sessions", stats.total_sessions);
+    cJSON_AddNumberToObject(root, "total_turns", stats.total_turns);
+
+    cJSON* arr = cJSON_CreateArray();
+    for (const auto& s : sessions) {
+        cJSON* obj = cJSON_CreateObject();
+        cJSON_AddNumberToObject(obj, "id", s.session_id);
+        cJSON_AddStringToObject(obj, "scope", s.scope.c_str());
+        cJSON_AddNumberToObject(obj, "start_ts", s.start_ts);
+        cJSON_AddNumberToObject(obj, "last_ts", s.last_ts);
+        cJSON_AddNumberToObject(obj, "turns", s.turn_count);
+        cJSON_AddStringToObject(obj, "preview", s.preview.c_str());
+        cJSON_AddItemToArray(arr, obj);
+    }
+    cJSON_AddItemToObject(root, "sessions", arr);
+
+    char* printed = cJSON_PrintUnformatted(root);
+    std::string out = printed ? printed : "{\"sessions\":[]}";
+    if (printed) cJSON_free(printed);
+    cJSON_Delete(root);
+
+    httpd_resp_set_type(req, "application/json; charset=utf-8");
+    return httpd_resp_send(req, out.data(), out.size());
+}
+
+esp_err_t HandleChatSessionGet(httpd_req_t* req) {
+    uint32_t session_id = 0;
+    char query_buf[64] = {};
+    if (httpd_req_get_url_query_str(req, query_buf, sizeof(query_buf)) == ESP_OK) {
+        char id_buf[20] = {};
+        if (httpd_query_key_value(query_buf, "id", id_buf, sizeof(id_buf)) == ESP_OK) {
+            unsigned long val = std::strtoul(id_buf, nullptr, 10);
+            session_id = static_cast<uint32_t>(val);
+        }
+    }
+    if (session_id == 0) {
+        httpd_resp_set_status(req, "400 Bad Request");
+        httpd_resp_set_type(req, "application/json; charset=utf-8");
+        const char* err = "{\"error\":\"missing_id\"}";
+        return httpd_resp_send(req, err, std::strlen(err));
+    }
+
+    robi::ChatSessionMeta meta;
+    std::vector<robi::ChatTurnRecord> turns;
+    if (!RobiChatLog::GetInstance().ReadSession(session_id, meta, turns)) {
+        httpd_resp_set_status(req, "404 Not Found");
+        httpd_resp_set_type(req, "application/json; charset=utf-8");
+        const char* err = "{\"error\":\"not_found\"}";
+        return httpd_resp_send(req, err, std::strlen(err));
+    }
+
+    cJSON* root = cJSON_CreateObject();
+    cJSON_AddNumberToObject(root, "id", meta.session_id);
+    cJSON_AddStringToObject(root, "scope", meta.scope.c_str());
+    cJSON_AddNumberToObject(root, "start_ts", meta.start_ts);
+    cJSON_AddNumberToObject(root, "last_ts", meta.last_ts);
+
+    cJSON* arr = cJSON_CreateArray();
+    for (const auto& t : turns) {
+        cJSON* item = cJSON_CreateObject();
+        cJSON_AddNumberToObject(item, "seq", t.seq);
+        cJSON_AddNumberToObject(item, "ts", t.timestamp);
+        cJSON_AddStringToObject(
+            item, "r", t.role == robi::RobiChatLogEngine::kRoleAssistant ? "assistant" : "user");
+        cJSON_AddStringToObject(item, "t", t.text.c_str());
+        cJSON_AddItemToArray(arr, item);
+    }
+    cJSON_AddItemToObject(root, "turns", arr);
+
+    char* printed = cJSON_PrintUnformatted(root);
+    std::string out = printed ? printed : "{\"turns\":[]}";
+    if (printed) cJSON_free(printed);
+    cJSON_Delete(root);
+
+    httpd_resp_set_type(req, "application/json; charset=utf-8");
+    return httpd_resp_send(req, out.data(), out.size());
+}
+
+esp_err_t HandleChatsExportGet(httpd_req_t* req) {
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"robi-chats.txt\"");
+
+    auto cfg = RobiConfig::GetInstance().Get();
+    const std::string bot_name = cfg.bot_name.empty() ? "רובי" : cfg.bot_name;
+
+    std::string header = "\xEF\xBB\xBF=== HeyRobi — ארכיון שיחות ותמלולים ===\r\n\r\n";
+    if (httpd_resp_send_chunk(req, header.data(), header.size()) != ESP_OK) {
+        return ESP_FAIL;
+    }
+
+    bool any_sent = false;
+    bool write_failed = false;
+    RobiChatLog::GetInstance().ExportAll(
+        [&](const robi::ChatSessionMeta& meta, const std::vector<robi::ChatTurnRecord>& turns) -> bool {
+            any_sent = true;
+            std::string block;
+            block.reserve(512);
+            block += "----------------------------------------\r\n";
+            block += "שיחה #";
+            block += std::to_string(meta.session_id);
+            block += " | פרופיל: ";
+            block += FormatScopeLabel(meta.scope);
+            block += " | ";
+            block += FormatChatTimestamp(meta.start_ts > 0 ? meta.start_ts : meta.last_ts);
+            block += "\r\n----------------------------------------\r\n";
+            for (const auto& t : turns) {
+                block += (t.role == robi::RobiChatLogEngine::kRoleAssistant) ? bot_name : "משתמש";
+                block += ": ";
+                block += t.text;
+                block += "\r\n";
+            }
+            block += "\r\n";
+            if (httpd_resp_send_chunk(req, block.data(), block.size()) != ESP_OK) {
+                write_failed = true;
+                return false;
+            }
+            return true;
+        });
+
+    if (write_failed) {
+        return ESP_FAIL;
+    }
+    if (!any_sent) {
+        const char* empty_msg = "אין שיחות שמורות עדיין.\r\n";
+        if (httpd_resp_send_chunk(req, empty_msg, std::strlen(empty_msg)) != ESP_OK) {
+            return ESP_FAIL;
+        }
+    }
+    return httpd_resp_send_chunk(req, nullptr, 0);
+}
+
+esp_err_t HandleChatsDeletePost(httpd_req_t* req) {
+    if (!VerifyCsrfHeader(req)) {
+        return ESP_FAIL;
+    }
+    std::string body;
+    if (ReadBody(req, body, 256) != ESP_OK) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Bad request");
+        return ESP_FAIL;
+    }
+    cJSON* root = cJSON_ParseWithLength(body.data(), body.size());
+    if (!root) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Bad JSON");
+        return ESP_FAIL;
+    }
+
+    bool ok = false;
+    if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "all"))) {
+        ok = RobiChatLog::GetInstance().RequestClearAll();
+    } else {
+        const cJSON* id_it = cJSON_GetObjectItemCaseSensitive(root, "id");
+        if (cJSON_IsNumber(id_it) && id_it->valuedouble > 0) {
+            ok = RobiChatLog::GetInstance().RequestDeleteSession(
+                static_cast<uint32_t>(id_it->valuedouble));
+        }
+    }
+    cJSON_Delete(root);
+
+    if (!ok) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid delete target");
+        return ESP_FAIL;
+    }
+
+    httpd_resp_set_type(req, "application/json; charset=utf-8");
+    const char* resp = "{\"ok\":true}";
+    return httpd_resp_send(req, resp, std::strlen(resp));
+}
+
 }  // namespace
 
 RobiHttpPortal& RobiHttpPortal::GetInstance() {
@@ -675,13 +894,25 @@ RobiHttpPortal& RobiHttpPortal::GetInstance() {
 
 void RobiHttpPortal::Start() {
     std::lock_guard<std::mutex> lock(mutex_);
+    RobiChatLog::GetInstance().EnsureInitialized();
+
+    // Configure local timezone & lightweight background SNTP clock sync for chat timestamps
+    setenv("TZ", "IST-2IDT,M3.4.4/26,M10.5.0", 0);
+    tzset();
+    if (!esp_sntp_enabled()) {
+        esp_sntp_setoperatingmode(ESP_SNTP_OPMODE_POLL);
+        esp_sntp_setservername(0, "pool.ntp.org");
+        esp_sntp_setservername(1, "time.google.com");
+        esp_sntp_init();
+    }
+
     if (server_ != nullptr) {
         return;
     }
 
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = 80;
-    config.max_uri_handlers = 12;
+    config.max_uri_handlers = 16;
     config.max_open_sockets = 4;
     config.backlog_conn = 4;
     config.recv_wait_timeout = 5;
@@ -699,6 +930,10 @@ void RobiHttpPortal::Start() {
             {"/api/voices", HTTP_GET, HandleVoicesGet, nullptr},
             {"/api/memory/clear", HTTP_POST, HandleMemoryClearPost, nullptr},
             {"/api/control", HTTP_POST, HandleControlPost, nullptr},
+            {"/api/chats", HTTP_GET, HandleChatsGet, nullptr},
+            {"/api/chats/session", HTTP_GET, HandleChatSessionGet, nullptr},
+            {"/api/chats/export", HTTP_GET, HandleChatsExportGet, nullptr},
+            {"/api/chats/delete", HTTP_POST, HandleChatsDeletePost, nullptr},
         };
         for (const auto& u : kUris) {
             httpd_register_uri_handler(server_, &u);

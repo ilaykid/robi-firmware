@@ -1,4 +1,5 @@
 #include "../firmware/robi/robi_audio_sync.h"
+#include "../firmware/robi/robi_chat_log_core.h"
 #include "../firmware/robi/robi_face_math.h"
 #include "../firmware/robi/robi_games.h"
 #include "../firmware/robi/robi_imu.h"
@@ -758,6 +759,185 @@ void TestDacCursorMultiTurnEmotionsAndOddWrap() {
     for (size_t i = 0; i < 777; ++i) assert(verify_buf[3000 + i] == static_cast<int16_t>(20000 + i));
 }
 
+class InMemoryFlashRegion final : public robi::IFlashRegion {
+public:
+    InMemoryFlashRegion(size_t sector_size, size_t sector_count)
+        : sector_size_(sector_size),
+          sector_count_(sector_count),
+          mem_(sector_size * sector_count, 0xFFu) {}
+
+    size_t SectorSize() const override { return sector_size_; }
+    size_t SectorCount() const override { return sector_count_; }
+
+    bool Read(size_t offset, void* dst, size_t len) const override {
+        if (offset + len > mem_.size()) return false;
+        std::memcpy(dst, mem_.data() + offset, len);
+        return true;
+    }
+
+    bool Write(size_t offset, const void* src, size_t len) override {
+        if (offset + len > mem_.size()) return false;
+        assert((offset % 4) == 0);
+        assert((len % 4) == 0);
+        const auto* s = static_cast<const uint8_t*>(src);
+        for (size_t i = 0; i < len; ++i) {
+            // Simulate real SPI NOR flash: writes can only clear 1 -> 0 bits
+            mem_[offset + i] &= s[i];
+        }
+        ++write_count;
+        return true;
+    }
+
+    bool EraseSector(size_t sector_idx) override {
+        if (sector_idx >= sector_count_) return false;
+        std::memset(mem_.data() + sector_idx * sector_size_, 0xFFu, sector_size_);
+        ++erase_count;
+        return true;
+    }
+
+    void CorruptByte(size_t offset, uint8_t val) {
+        assert(offset < mem_.size());
+        mem_[offset] = val;
+    }
+
+    size_t write_count = 0;
+    size_t erase_count = 0;
+
+private:
+    size_t sector_size_;
+    size_t sector_count_;
+    std::vector<uint8_t> mem_;
+};
+
+void TestCircularChatLogEngine() {
+    // 1. Basic append, UTF-8 Hebrew + emojis, reboot remount, and scope filtering
+    InMemoryFlashRegion flash(4096, 6);  // 24 KB ring for rigorous wrap-around testing
+    {
+        robi::RobiChatLogEngine eng;
+        assert(eng.Mount(&flash));
+        assert(eng.ListSessions().empty());
+
+        uint32_t s1 = eng.AllocateSessionId();
+        assert(eng.AppendTurn(s1, 1765000010u, robi::RobiChatLogEngine::kRoleUser,
+                              "kid:נועה", "היי רובי! ספר לי עובדה מדהימה על דינוזאורים 🦖"));
+        assert(eng.AppendTurn(s1, 1765000025u, robi::RobiChatLogEngine::kRoleAssistant,
+                              "kid:נועה", "בשמחה נועה! ידעת שלטי רקס היו שיניים בגודל בננה? 🍌"));
+
+        uint32_t s2 = eng.AllocateSessionId();
+        assert(eng.AppendTurn(s2, 1765001000u, robi::RobiChatLogEngine::kRoleUser,
+                              "assistant", "תזכיר לי להכין תיק למחר בבוקר"));
+        assert(eng.AppendTurn(s2, 1765001010u, robi::RobiChatLogEngine::kRoleAssistant,
+                              "assistant", "רשמתי! שיהיה ערב רגוע."));
+
+        auto all = eng.ListSessions();
+        assert(all.size() == 2);
+        assert(all[0].session_id == s2 && all[1].session_id == s1);
+        assert(all[0].turn_count == 2 && all[1].turn_count == 2);
+
+        auto noa_only = eng.ListSessions("kid:נועה");
+        assert(noa_only.size() == 1 && noa_only[0].session_id == s1);
+
+        std::vector<robi::ChatTurnRecord> turns;
+        assert(eng.ReadSessionTurns(s1, turns));
+        assert(turns.size() == 2);
+        assert(turns[0].role == robi::RobiChatLogEngine::kRoleUser);
+        assert(turns[1].role == robi::RobiChatLogEngine::kRoleAssistant);
+        assert(turns[0].text.find("דינוזאורים") != std::string::npos);
+    }
+
+    // Remount after simulated reboot
+    {
+        robi::RobiChatLogEngine eng;
+        assert(eng.Mount(&flash));
+        auto all = eng.ListSessions();
+        assert(all.size() == 2);
+        std::vector<robi::ChatTurnRecord> turns;
+        assert(eng.ReadSessionTurns(all[1].session_id, turns));
+        assert(turns.size() == 2);
+        assert(turns[1].text.find("טי רקס") != std::string::npos);
+
+        // 2. Single-session tombstone deletion persists across remount
+        assert(eng.DeleteSession(all[0].session_id));
+        assert(eng.ListSessions().size() == 1);
+    }
+    {
+        robi::RobiChatLogEngine eng;
+        assert(eng.Mount(&flash));
+        auto all = eng.ListSessions();
+        assert(all.size() == 1);
+        assert(all[0].scope == "kid:נועה");
+    }
+
+    // 3. Simulated power loss corrupting tail record in newest sector
+    {
+        robi::RobiChatLogEngine eng;
+        assert(eng.Mount(&flash));
+        auto st = eng.GetStats();
+        // Write garbage right after valid records in sector 0
+        flash.CorruptByte(st.used_bytes, 0x5Au);
+        flash.CorruptByte(st.used_bytes + 1, 0xA5u);
+    }
+    {
+        robi::RobiChatLogEngine eng;
+        assert(eng.Mount(&flash));
+        assert(eng.ListSessions().size() == 1);  // Prior valid session 100% intact
+        uint32_t s3 = eng.AllocateSessionId();
+        assert(eng.AppendTurn(s3, 1765002000u, robi::RobiChatLogEngine::kRoleUser,
+                              "kid:נועה", "התאוששות מהפסקת חשמל!"));
+        assert(eng.ListSessions().size() == 2);
+    }
+
+    // 4. Ring wrap-around across > 2.5x flash capacity
+    {
+        robi::RobiChatLogEngine eng;
+        assert(eng.Mount(&flash));
+        std::string big_hebrew;
+        for (int i = 0; i < 60; ++i) big_hebrew += "שיחה ארוכה בעברית לשמירה בפלאש ";
+        assert(big_hebrew.size() > robi::RobiChatLogEngine::kMaxTextBytes);
+
+        uint32_t last_sid = 0;
+        for (int s = 0; s < 50; ++s) {
+            uint32_t sid = eng.AllocateSessionId();
+            assert(eng.AppendTurn(sid, 1765003000u + static_cast<uint32_t>(s * 10),
+                                  robi::RobiChatLogEngine::kRoleUser, "kid:עומר",
+                                  "שאלה #" + std::to_string(s) + " " + big_hebrew));
+            assert(eng.AppendTurn(sid, 1765003005u + static_cast<uint32_t>(s * 10),
+                                  robi::RobiChatLogEngine::kRoleAssistant, "kid:עומר",
+                                  "תשובה #" + std::to_string(s) + " שלום עומר!"));
+            last_sid = sid;
+        }
+        assert(flash.erase_count > 6);
+
+        // Remount after multiple full wraps and verify newest sessions survive cleanly
+        robi::RobiChatLogEngine remounted;
+        assert(remounted.Mount(&flash));
+        auto list = remounted.ListSessions();
+        assert(!list.empty());
+        assert(list[0].session_id == last_sid);
+        std::vector<robi::ChatTurnRecord> latest_turns;
+        assert(remounted.ReadSessionTurns(last_sid, latest_turns));
+        assert(latest_turns.size() == 2);
+        assert(IsStrictlyValidUtf8(latest_turns[0].text));
+        assert(latest_turns[1].text.find("תשובה #49") != std::string::npos);
+
+        // Verify export iterates cleanly
+        size_t exported_cnt = 0;
+        remounted.ForEachSessionExport(
+            [&](const robi::ChatSessionMeta& meta, const std::vector<robi::ChatTurnRecord>& tr) {
+                assert(!tr.empty());
+                assert(tr.size() == meta.turn_count);
+                ++exported_cnt;
+                return true;
+            });
+        assert(exported_cnt == list.size());
+
+        // 5. ClearAll wipes all sessions cleanly
+        assert(remounted.ClearAll());
+        assert(remounted.ListSessions().empty());
+        assert(remounted.GetStats().total_sessions == 0);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -773,6 +953,7 @@ int main() {
     TestMdnsParserAndNsecBuilder();
     TestImuGesturesAndForeheadTilt();
     TestSfxSynthAndGamesEngine();
-    std::printf("ALL ROBI v3.2 SYNC, IMU, SFX & GAMES UNIT TESTS PASSED!\n");
+    TestCircularChatLogEngine();
+    std::printf("ALL ROBI v3.2 SYNC, IMU, SFX, GAMES & CHAT LOG UNIT TESTS PASSED!\n");
     return 0;
 }

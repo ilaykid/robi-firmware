@@ -60,6 +60,23 @@ button{cursor:pointer;border:none;border-radius:12px;padding:11px 16px;font-weig
 .vl-list{display:grid;grid-template-columns:1fr;gap:7px;margin-top:10px;max-height:280px;overflow-y:auto}
 .vl-item{background:#0d162c;border:1px solid #223357;border-radius:10px;padding:9px 11px;cursor:pointer;text-align:right;color:var(--txt);width:100%;font-weight:400}
 .vl-item.sel{border-color:var(--cyan);background:#0f213d}
+.ch-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+.ch-bar select{flex:1;min-width:150px}
+.ch-meta{font-size:.8rem;color:var(--muted);margin-bottom:10px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px}
+.ch-list{display:flex;flex-direction:column;gap:8px;max-height:460px;overflow-y:auto}
+.ch-card{background:#091022;border:1px solid #223357;border-radius:13px;overflow:hidden}
+.ch-head{padding:11px 13px;cursor:pointer;display:flex;flex-direction:column;gap:4px}
+.ch-head:hover{background:#0d162c}
+.ch-top{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:.8rem;color:var(--muted)}
+.ch-badge{background:#0f213d;color:#67e8f9;border:1px solid #0284c7;border-radius:99px;padding:1px 8px;font-size:.75rem;font-weight:600}
+.ch-prev{font-size:.88rem;color:#e2e8f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ch-body{border-top:1px solid #1e2d4d;padding:11px 13px;background:#070d1b;display:none}
+.ch-msgs{display:flex;flex-direction:column;gap:8px;margin-bottom:10px}
+.ch-msg{padding:8px 11px;border-radius:11px;font-size:.87rem;line-height:1.45;white-space:pre-wrap;word-break:break-word;max-width:90%}
+.ch-u{align-self:flex-start;background:#0f213d;border:1px solid #0284c7;color:#e0f2fe}
+.ch-b{align-self:flex-end;background:#171d36;border:1px solid #4c1d95;color:#ede9fe}
+.ch-who{font-size:.73rem;color:var(--muted);margin-bottom:2px;font-weight:600}
+.ch-actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
 </style>
 </head>
 <body>
@@ -229,6 +246,23 @@ button{cursor:pointer;border:none;border-radius:12px;padding:11px 16px;font-weig
     <label style="margin-top:12px">זיכרונות שרובי שמר משיחות אחרונות:</label>
     <ul class="mem-list" id="memList"><li>אין זיכרונות שמורים עדיין</li></ul>
     <button type="button" class="btn-danger" onclick="clearMem()">נקה זיכרונות שיחה</button>
+  </div>
+
+  <div class="card">
+    <h2>📖 יומן שיחות ותמלולים (מקומי במכשיר)</h2>
+    <div style="color:var(--muted);font-size:.83rem;margin-bottom:10px">כל השיחות מתומללות ונשמרות ישירות על הזיכרון הפנימי של רובי — בלי שרת חיצוני ובלי הפרעה לדיבור.</div>
+    <div class="ch-bar">
+      <select id="chatScopeFilter" onchange="loadChats()">
+        <option value="">כל הפרופילים</option>
+        <option value="assistant">עוזר אישי</option>
+        <option value="kids">מצב ילדים כללי</option>
+      </select>
+      <button type="button" class="btn-sec" onclick="loadChats()">🔄 רענן</button>
+      <a class="btn-sec" href="/api/chats/export" download="robi-chats.txt" style="text-decoration:none;display:inline-flex;align-items:center">⬇️ הורד הכל (TXT)</a>
+      <button type="button" class="btn-danger" onclick="clearAllChats()">🗑️ מחק הכל</button>
+    </div>
+    <div class="ch-meta" id="chatStorageInfo">טוען יומן שיחות...</div>
+    <div class="ch-list" id="chatListWrap"></div>
   </div>
 
   <div class="card">
@@ -631,7 +665,7 @@ function getLocalIsoDay(){
 
 async function refreshStatusOnly(){
   try{
-    const sr=await fetch('/api/status?day='+encodeURIComponent(getLocalIsoDay()));
+    const sr=await fetch('/api/status?day='+encodeURIComponent(getLocalIsoDay())+'&ts='+Math.floor(Date.now()/1000));
     const st=await sr.json();
     const actMod=st.active_model||st.last_model||'מוכן';
     document.getElementById('statusBar').innerHTML=`
@@ -650,7 +684,7 @@ async function refreshStatusOnly(){
 
 async function loadAll(){
   try{
-    const [cr,sr]=await Promise.all([fetch('/api/config'),fetch('/api/status?day='+encodeURIComponent(getLocalIsoDay()))]);
+    const [cr,sr]=await Promise.all([fetch('/api/config'),fetch('/api/status?day='+encodeURIComponent(getLocalIsoDay())+'&ts='+Math.floor(Date.now()/1000))]);
     const cfg=await cr.json();
     const st=await sr.json();
     document.getElementById('botName').value=cfg.bot_name||'רובי';
@@ -686,7 +720,145 @@ async function loadAll(){
     }else{
       ml.innerHTML='<li>אין זיכרונות שמורים עדיין</li>';
     }
+    syncChatScopeOptions();
+    loadChats();
   }catch(e){}
+}
+
+let chatSessionCache={};
+function formatScopeHe(sc){
+  if(!sc||sc==='assistant')return 'עוזר אישי';
+  if(sc==='kids')return 'מצב ילדים';
+  if(sc.startsWith('kid:'))return sc.slice(4);
+  return sc;
+}
+function formatChatTs(ts){
+  if(!ts)return 'ללא שעה';
+  try{
+    return new Date(ts*1000).toLocaleString('he-IL',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'});
+  }catch(e){return '';}
+}
+function syncChatScopeOptions(){
+  const sel=document.getElementById('chatScopeFilter');
+  if(!sel)return;
+  const prev=sel.value;
+  let opts=[{v:'',t:'כל הפרופילים'},{v:'assistant',t:'עוזר אישי'},{v:'kids',t:'מצב ילדים כללי'}];
+  (state.kids||[]).forEach(k=>{
+    if(k.name&&k.name.trim()){
+      const v='kid:'+k.name.trim();
+      if(!opts.some(o=>o.v===v))opts.push({v,t:'ילד/ה: '+k.name.trim()});
+    }
+  });
+  sel.innerHTML=opts.map(o=>`<option value="${esc(o.v)}">${esc(o.t)}</option>`).join('');
+  if(opts.some(o=>o.v===prev))sel.value=prev;
+}
+async function loadChats(){
+  const wrap=document.getElementById('chatListWrap');
+  const info=document.getElementById('chatStorageInfo');
+  const scope=document.getElementById('chatScopeFilter')?.value||'';
+  if(!wrap||!info)return;
+  try{
+    const url='/api/chats'+(scope?('?scope='+encodeURIComponent(scope)):'');
+    const r=await fetch(url);
+    const d=await r.json();
+    const usedKb=Math.round((d.used_bytes||0)/1024);
+    const totKb=Math.round((d.total_bytes||0)/1024);
+    info.innerHTML=`<span>📚 ${d.total_sessions||0} שיחות • ${d.total_turns||0} הודעות</span><span dir="ltr">${usedKb} / ${totKb} KB (${esc(d.backend||'')})</span>`;
+    const list=d.sessions||[];
+    if(!list.length){
+      wrap.innerHTML='<div style="color:var(--muted);font-size:.86rem;padding:8px 2px">אין עדיין שיחות שמורות. דברו עם רובי והתמלול יופיע כאן אוטומטית.</div>';
+      return;
+    }
+    wrap.innerHTML=list.map(s=>{
+      const ts=formatChatTs(s.start_ts||s.last_ts);
+      return `<div class="ch-card" id="chCard_${s.id}">
+        <div class="ch-head" onclick="toggleChatSession(${s.id})">
+          <div class="ch-top">
+            <span class="ch-badge">${esc(formatScopeHe(s.scope))}</span>
+            <span>${esc(ts)} • ${s.turns||0} הודעות</span>
+          </div>
+          <div class="ch-prev">${esc(s.preview||'')}</div>
+        </div>
+        <div class="ch-body" id="chBody_${s.id}"></div>
+      </div>`;
+    }).join('');
+  }catch(e){
+    info.textContent='שגיאה בטעינת יומן השיחות';
+  }
+}
+async function toggleChatSession(id){
+  const body=document.getElementById('chBody_'+id);
+  if(!body)return;
+  if(body.style.display==='block'){
+    body.style.display='none';
+    return;
+  }
+  body.style.display='block';
+  if(!chatSessionCache[id]){
+    body.innerHTML='<div style="color:var(--muted);font-size:.83rem">טוען תמלול...</div>';
+    try{
+      const r=await fetch('/api/chats/session?id='+encodeURIComponent(id));
+      if(!r.ok)throw new Error('HTTP '+r.status);
+      chatSessionCache[id]=await r.json();
+    }catch(e){
+      body.innerHTML='<div style="color:#fca5a5;font-size:.83rem">לא ניתן לטעון את השיחה</div>';
+      return;
+    }
+  }
+  const s=chatSessionCache[id];
+  const botName=document.getElementById('botName')?.value.trim()||'רובי';
+  const msgs=(s.turns||[]).map(t=>{
+    const isBot=(t.r==='assistant');
+    const who=isBot?botName:'משתמש';
+    const ts=t.ts?(' • '+formatChatTs(t.ts)):'';
+    return `<div class="ch-msg ${isBot?'ch-b':'ch-u'}">
+      <div class="ch-who">${esc(who)}${esc(ts)}</div>
+      <div>${esc(t.t)}</div>
+    </div>`;
+  }).join('');
+  body.innerHTML=`<div class="ch-msgs">${msgs}</div>
+    <div class="ch-actions">
+      <button type="button" class="btn-sec" style="padding:6px 11px;font-size:.8rem" onclick="copyChatSession(${id})">📋 העתק תמלול</button>
+      <button type="button" class="btn-danger" onclick="deleteChatSession(${id})">🗑️ מחק שיחה</button>
+    </div>`;
+}
+function copyChatSession(id){
+  const s=chatSessionCache[id];
+  if(!s)return;
+  const botName=document.getElementById('botName')?.value.trim()||'רובי';
+  const txt=(s.turns||[]).map(t=>((t.r==='assistant'?botName:'משתמש')+': '+t.t)).join('\n');
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(txt).then(()=>showToast('התמלול הועתק')).catch(()=>fallbackCopy(txt));
+  }else{
+    fallbackCopy(txt);
+  }
+}
+function fallbackCopy(txt){
+  const ta=document.createElement('textarea');
+  ta.value=txt;ta.style.position='fixed';ta.style.opacity='0';
+  document.body.appendChild(ta);ta.select();
+  try{document.execCommand('copy');showToast('התמלול הועתק');}catch(e){showToast('ההעתקה נכשלה',true);}
+  document.body.removeChild(ta);
+}
+async function deleteChatSession(id){
+  if(!confirm('למחוק את השיחה הזו לצמיתות?'))return;
+  try{
+    const r=await fetch('/api/chats/delete',{method:'POST',headers:{'Content-Type':'application/json','X-Robi-Token':'1'},body:JSON.stringify({id})});
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    delete chatSessionCache[id];
+    showToast('השיחה נמחקה');
+    loadChats();
+  }catch(e){showToast('שגיאה במחיקה',true);}
+}
+async function clearAllChats(){
+  if(!confirm('למחוק את כל היסטוריית השיחות מהמכשיר?'))return;
+  try{
+    const r=await fetch('/api/chats/delete',{method:'POST',headers:{'Content-Type':'application/json','X-Robi-Token':'1'},body:JSON.stringify({all:true})});
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    chatSessionCache={};
+    showToast('כל השיחות נמחקו');
+    loadChats();
+  }catch(e){showToast('שגיאה במחיקה',true);}
 }
 loadAll();
 setInterval(refreshStatusOnly,5000);

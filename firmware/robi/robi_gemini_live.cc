@@ -1,4 +1,5 @@
 #include "robi_gemini_live.h"
+#include "robi_chat_log.h"
 #include "robi_config.h"
 #include "robi_face_math.h"
 #include "robi_games.h"
@@ -337,6 +338,7 @@ GeminiLiveProtocol::GeminiLiveProtocol() {
 GeminiLiveProtocol::~GeminiLiveProtocol() {
     Application::GetInstance().GetAudioService().SetOutputPcmCallback(nullptr);
     RobiConfig::GetInstance().SetAudioBusyProvider(nullptr);
+    RobiChatLog::GetInstance().SetAudioBusyProvider(nullptr);
     if (g_active_protocol == this) {
         g_active_protocol = nullptr;
     }
@@ -441,11 +443,21 @@ bool GeminiLiveProtocol::Start() {
             }
         });
 
-    // Defer NVS SPI flash writes while speaking or receiving audio so flash cache never stalls speech!
+    // Defer NVS & chat-log SPI flash writes while speaking or receiving audio so flash cache never stalls speech!
     RobiConfig::GetInstance().SetAudioBusyProvider([this]() -> bool {
         auto& app = Application::GetInstance();
         return speaking_active_.load(std::memory_order_relaxed) ||
                receiving_model_audio_.load(std::memory_order_relaxed) ||
+               app.GetDeviceState() == kDeviceStateSpeaking ||
+               !app.GetAudioService().IsPlaybackIdle();
+    });
+    RobiChatLog::GetInstance().EnsureInitialized();
+    RobiChatLog::GetInstance().SetAudioBusyProvider([this]() -> bool {
+        auto& app = Application::GetInstance();
+        return speaking_active_.load(std::memory_order_relaxed) ||
+               receiving_model_audio_.load(std::memory_order_relaxed) ||
+               streaming_speech_.load(std::memory_order_relaxed) ||
+               awaiting_response_.load(std::memory_order_relaxed) ||
                app.GetDeviceState() == kDeviceStateSpeaking ||
                !app.GetAudioService().IsPlaybackIdle();
     });
@@ -514,6 +526,7 @@ void GeminiLiveProtocol::StopSessionInternal(bool notify_closed) {
     }
 
     FlushPendingTranscripts();
+    RobiChatLog::GetInstance().EndSession();
 
     if (websocket_ != nullptr) {
         websocket_.reset();
@@ -971,6 +984,7 @@ GeminiLiveProtocol::ConnectResult GeminiLiveProtocol::TryConnectModel(
         turn_downlink_samples_.store(0);
         turn_server_tokens_.store(0);
         RobiConfig::GetInstance().RecordModelSession(model_name);
+        RobiChatLog::GetInstance().BeginSession(opened_scope_);
         channel_opened_.store(true);
         if (on_connected_) on_connected_();
         if (on_audio_channel_opened_) on_audio_channel_opened_();
@@ -1418,6 +1432,11 @@ void GeminiLiveProtocol::EnqueueClientTextTurn(const std::string& text) {
         last_client_turn_text_ = clean_text;
     }
     RobiConfig::GetInstance().AddDialogueTurn("user", clean_text);
+    {
+        std::string sc = GetOpenedScope();
+        if (sc.empty()) sc = RobiConfig::GetInstance().GetActiveScope();
+        RobiChatLog::GetInstance().RecordTurn(sc, "user", clean_text);
+    }
     EmitEmotion("thinking");
 
     PurgeQueuedClientContent();
@@ -1590,6 +1609,7 @@ void GeminiLiveProtocol::SendAbortSpeaking(AbortReason reason) {
     jitter_ring_.NotifyAll();
     Application::GetInstance().GetAudioService().ResetDecoder();
     FlushPendingTranscripts();
+    RobiChatLog::GetInstance().EndSession();
     EmitEmotion("v:0");
     EmitTtsState("stop");
 }
@@ -1604,13 +1624,19 @@ void GeminiLiveProtocol::FlushPendingTranscripts() {
     }
     u = robi::CleanTranscriptText(u);
     b = robi::CleanTranscriptText(b);
-    if (!u.empty()) {
-        ESP_LOGI(TAG, "USER: %s", u.c_str());
-        RobiConfig::GetInstance().AddDialogueTurn("user", u);
-    }
-    if (!b.empty()) {
-        ESP_LOGI(TAG, "ROBI: %s", b.c_str());
-        RobiConfig::GetInstance().AddDialogueTurn("assistant", b);
+    if (!u.empty() || !b.empty()) {
+        std::string sc = GetOpenedScope();
+        if (sc.empty()) sc = RobiConfig::GetInstance().GetActiveScope();
+        if (!u.empty()) {
+            ESP_LOGI(TAG, "USER: %s", u.c_str());
+            RobiConfig::GetInstance().AddDialogueTurn("user", u);
+            RobiChatLog::GetInstance().RecordTurn(sc, "user", u);
+        }
+        if (!b.empty()) {
+            ESP_LOGI(TAG, "ROBI: %s", b.c_str());
+            RobiConfig::GetInstance().AddDialogueTurn("assistant", b);
+            RobiChatLog::GetInstance().RecordTurn(sc, "assistant", b);
+        }
     }
 }
 
@@ -1981,6 +2007,7 @@ void GeminiLiveProtocol::RxWorkerLoop() {
                 thinking_face_shown_.store(false);
                 turn_complete_.store(false);
                 FlushPendingTranscripts();
+    RobiChatLog::GetInstance().EndSession();
             } else if (user_turn_had_speech_.exchange(false) &&
                        turn_downlink_samples_.load() == 0 &&
                        jitter_ring_.Available() == 0 &&
@@ -1989,6 +2016,7 @@ void GeminiLiveProtocol::RxWorkerLoop() {
                        robi::HasMeaningfulSpeechText(peek_user_tr) &&
                        !silent_nudge_used_.exchange(true)) {
                 FlushPendingTranscripts();
+    RobiChatLog::GetInstance().EndSession();
                 ESP_LOGW(TAG, "Silent turnComplete after user said '%s' — nudging spoken reply",
                          peek_user_tr.c_str());
                 EnqueueSilentTurnNudge(peek_user_tr);
@@ -2125,6 +2153,7 @@ void GeminiLiveProtocol::PlaybackFeederLoop() {
                     backstop_stream_end_sent_.store(false);
                     thinking_face_shown_.store(false);
                     FlushPendingTranscripts();
+    RobiChatLog::GetInstance().EndSession();
                     if (Application::GetInstance().GetDeviceState() == kDeviceStateListening) {
                         EmitEmotion("listening");
                     }
@@ -2252,6 +2281,7 @@ void GeminiLiveProtocol::PlaybackFeederLoop() {
 
             // Persist dialogue & usage AFTER speech stops & tts=stop is posted (never mid-speech!)
             FlushPendingTranscripts();
+    RobiChatLog::GetInstance().EndSession();
             RobiConfig::GetInstance().RecordModelTurn(GetActiveModel(), audio_sec_delta, srv_tok);
 
             if (close_after_turn_.exchange(false)) {
