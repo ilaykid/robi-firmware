@@ -126,8 +126,8 @@ print("sdkconfig_append:", extra)
 part_csv = fw / "partitions/v2/16m.csv"
 part_src = part_csv.read_text(encoding="utf-8")
 part_new, n_sub = re.subn(
-    r"(?m)^assets\s*,\s*data\s*,\s*0x82\s*,[^,\r\n]*,\s*8M\s*,?\s*\r?$",
-    "assets,   data, 0x82,    ,        6M,\nchats,    data, 0x83,    ,        2M,",
+    r"(?m)^assets\s*,\s*data\s*,\s*(?:spiffs|0x82)\s*,[^,\r\n]*,\s*8M\s*,?\s*\r?$",
+    "assets,   data, spiffs,  0x800000,  6M,\nchats,    data, 0x83,    ,          2M,",
     part_src,
 )
 if n_sub != 1:
