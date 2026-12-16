@@ -213,7 +213,8 @@ esp_err_t HandleStatusGet(httpd_req_t* req) {
     cJSON_AddStringToObject(root, "active_model", active_model.c_str());
     cJSON_AddStringToObject(root, "last_model", last_model.c_str());
 
-    static const char* const kModelIds[3] = {
+    static const char* const kModelIds[4] = {
+        "gemini-live-1",
         "gemini-4-live",
         "gemini-3.8-live",
         "gemini-2.5-flash-native-audio-preview-12-2025",
@@ -221,7 +222,7 @@ esp_err_t HandleStatusGet(httpd_req_t* req) {
     auto usage_vec = RobiConfig::GetInstance().GetModelUsage();
     cJSON* models_arr = cJSON_CreateArray();
     uint32_t tot_sessions = 0, tot_turns = 0, tot_audio_sec = 0, tot_tokens = 0;
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 4; ++i) {
         const char* mid = kModelIds[i];
         uint32_t s = 0, t = 0, a = 0, tok = 0;
         for (const auto& u : usage_vec) {

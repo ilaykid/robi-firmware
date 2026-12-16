@@ -92,8 +92,9 @@ constexpr size_t kPlaybackFrameSamples = 1200;      // 50ms @ 24kHz
 constexpr size_t kUplinkBatchBytes = 1920;          // 60ms @ 16kHz int16 (1:1 match with AfeAudioEngine!)
 constexpr int64_t kPostPlaybackGuardUs = 120000LL;  // 120ms speaker room-reverb settle
 
-std::atomic<int64_t> g_model_cooldown_until_us[3] = {{0}, {0}, {0}};
-std::atomic<bool> g_model_minimal_setup[3] = {{false}, {false}, {false}};
+constexpr int kNumLiveModels = 4;
+std::atomic<int64_t> g_model_cooldown_until_us[kNumLiveModels] = {{0}, {0}, {0}, {0}};
+std::atomic<bool> g_model_minimal_setup[kNumLiveModels] = {{false}, {false}, {false}, {false}};
 std::mutex g_last_model_mutex;
 std::string g_last_connected_model;
 std::string g_fast_rest_model;
@@ -398,7 +399,7 @@ std::string GeminiLiveProtocol::GetLastConnectedModel() {
 }
 
 int GeminiLiveProtocol::GetModelCooldownSec(int idx) {
-    if (idx < 0 || idx >= 3) return 0;
+    if (idx < 0 || idx >= kNumLiveModels) return 0;
     int64_t now_us = esp_timer_get_time();
     int64_t until_us = g_model_cooldown_until_us[idx].load(std::memory_order_relaxed);
     if (until_us <= now_us) return 0;
@@ -406,19 +407,20 @@ int GeminiLiveProtocol::GetModelCooldownSec(int idx) {
 }
 
 void GeminiLiveProtocol::ResetModelCooldowns() {
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < kNumLiveModels; ++i) {
         g_model_cooldown_until_us[i].store(0, std::memory_order_relaxed);
         g_model_minimal_setup[i].store(false, std::memory_order_relaxed);
     }
 }
 
 void GeminiLiveProtocol::CooldownModelByName(const std::string& model_name, int64_t cooldown_sec) {
-    static const char* const kModels[3] = {
+    static const char* const kModels[kNumLiveModels] = {
+        "gemini-live-1",
         "gemini-4-live",
         "gemini-3.8-live",
         "gemini-2.5-flash-native-audio-preview-12-2025",
     };
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < kNumLiveModels; ++i) {
         if (model_name == kModels[i]) {
             g_model_cooldown_until_us[i].store(esp_timer_get_time() + cooldown_sec * 1000000LL,
                                                std::memory_order_relaxed);
@@ -1005,16 +1007,19 @@ bool GeminiLiveProtocol::OpenAudioChannel() {
         bool with_lang;
         int idx;
     };
-    const Candidate base_candidates[3] = {
-        {"gemini-4-live", true, 0},
-        {"gemini-3.8-live", true, 1},
-        {"gemini-2.5-flash-native-audio-preview-12-2025", false, 2},
+    const Candidate base_candidates[kNumLiveModels] = {
+        {"gemini-live-1", true, 0},
+        {"gemini-4-live", true, 1},
+        {"gemini-3.8-live", true, 2},
+        {"gemini-2.5-flash-native-audio-preview-12-2025", false, 3},
     };
 
-    Candidate ordered[3] = {base_candidates[0], base_candidates[1], base_candidates[2]};
+    Candidate ordered[kNumLiveModels] = {
+        base_candidates[0], base_candidates[1], base_candidates[2], base_candidates[3]
+    };
     if (!cfg.preferred_model.empty() && cfg.preferred_model != "auto") {
         int pref_pos = -1;
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < kNumLiveModels; ++i) {
             if (cfg.preferred_model == base_candidates[i].model) {
                 pref_pos = i;
                 break;
@@ -1023,7 +1028,7 @@ bool GeminiLiveProtocol::OpenAudioChannel() {
         if (pref_pos > 0) {
             ordered[0] = base_candidates[pref_pos];
             int out_i = 1;
-            for (int i = 0; i < 3; ++i) {
+            for (int i = 0; i < kNumLiveModels; ++i) {
                 if (i != pref_pos) {
                     ordered[out_i++] = base_candidates[i];
                 }
@@ -1059,7 +1064,7 @@ bool GeminiLiveProtocol::OpenAudioChannel() {
     };
 
     int64_t now_us = esp_timer_get_time();
-    bool tried_in_first_pass[3] = {false, false, false};
+    bool tried_in_first_pass[kNumLiveModels] = {false, false, false, false};
     bool network_failed = false;
 
     for (const auto& c : ordered) {
@@ -1073,8 +1078,8 @@ bool GeminiLiveProtocol::OpenAudioChannel() {
             return true;
         }
         if (res == ConnectResult::kNetworkUnreachable) {
-            // All 3 models share generativelanguage.googleapis.com:443 — do 1 fast retry,
-            // never burn 48s across 3 models or poison model cooldowns on a WiFi glitch!
+            // All 4 models share generativelanguage.googleapis.com:443 — do 1 fast retry,
+            // never burn 64s across 4 models or poison model cooldowns on a WiFi glitch!
             if (IsWifiOnlineWithIp()) {
                 vTaskDelay(pdMS_TO_TICKS(350));
                 if (try_candidate(c) == ConnectResult::kConnected) {

@@ -1,0 +1,18 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "dark-glow",
+        "value": "*",
+        "files": [
+          "docs/index.html",
+          "docs/style.css"
+        ],
+        "createdAt": "2026-12-16T21:48:47.199Z",
+        "reason": "User confirmed: intentional neon robot glow aesthetic for Kozi wizard"
+      }
+    ]
+  }
+}

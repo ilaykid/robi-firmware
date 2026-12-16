@@ -95,10 +95,11 @@ button{cursor:pointer;border:none;border-radius:12px;padding:11px 16px;font-weig
     </select>
     <label>מודל Gemini Live מועדף</label>
     <select id="preferredModel">
-      <option value="auto">אוטומטי חכם — Gemini 4 Live ראשי + גיבוי אוטומטי (מומלץ!)</option>
-      <option value="gemini-4-live">Gemini 4 Live — הדור החדש, תגובה מהירה פי 3 (~0.39 שנ')</option>
-      <option value="gemini-3.8-live">Gemini 3.8 Live — יציב ומוכח עם עברית מובנית (he-IL)</option>
-      <option value="gemini-2.5-flash-native-audio-preview-12-2025">Gemini 2.5 Flash Native Audio — מודל גיבוי מהיר (1M TPM)</option>
+      <option value="auto">אוטומטי חכם — Gemini Live 1 ראשי + גיבוי אוטומטי ל-Gemini 4 Live (מומלץ!)</option>
+      <option value="gemini-live-1">Gemini Live 1 — הדור החדש, עברית וכלים משופרים (~0.44 שנ')</option>
+      <option value="gemini-4-live">Gemini 4 Live — גיבוי ראשון, מהיר וחסכוני בטוקנים (~0.53 שנ')</option>
+      <option value="gemini-3.8-live">Gemini 3.8 Live — גיבוי שני, יציב ומוכח עם עברית מובנית (he-IL)</option>
+      <option value="gemini-2.5-flash-native-audio-preview-12-2025">Gemini 2.5 Flash Native Audio — מודל גיבוי שלישי (1M TPM)</option>
     </select>
     <label>הקול של רובי (קולות האולפן האיכותיים של Google)</label>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -468,9 +469,10 @@ function renderModelsAndQuota(st){
     </div>`;
 
   const META={
-    'gemini-4-live':{title:'Gemini 4 Live',desc:'הדור החדש — תגובה מהירה במיוחד (~0.39 שנ\') וכלים משופרים'},
-    'gemini-3.8-live':{title:'Gemini 3.8 Live',desc:'מודל גיבוי ראשון — יציב ומוכח עם עברית מובנית (he-IL)'},
-    'gemini-2.5-flash-native-audio-preview-12-2025':{title:'Gemini 2.5 Flash Native Audio',desc:'מודל גיבוי שני — אודיו ילידי מהיר'}
+    'gemini-live-1':{title:'Gemini Live 1',desc:'הדור החדש — עברית מדויקת, כלים רציפים ותגובה מהירה (~0.44 שנ\')'},
+    'gemini-4-live':{title:'Gemini 4 Live',desc:'גיבוי ראשון — תגובה מהירה וחסכונית בטוקנים (~0.53 שנ\')'},
+    'gemini-3.8-live':{title:'Gemini 3.8 Live',desc:'מודל גיבוי שני — יציב ומוכח עם עברית מובנית (he-IL)'},
+    'gemini-2.5-flash-native-audio-preview-12-2025':{title:'Gemini 2.5 Flash Native Audio',desc:'מודל גיבוי שלישי — אודיו ילידי מהיר'}
   };
   const models=st.models||[];
   document.getElementById('modelsList').innerHTML=models.map(m=>{
