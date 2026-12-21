@@ -61,6 +61,7 @@ const state = {
   kids: makeDefaultKids(uiLang),
   wifi_ssid: "",
   wifi_pass: "",
+  parent_pin: "",
   board: "waveshare175",
   wake_variant: "heyrobby",
   customBinFile: null,
@@ -175,10 +176,11 @@ function loadDraft() {
     if (saved.board === "waveshare175" || saved.board === "spotpear128") state.board = saved.board;
     if (saved.wake_variant) state.wake_variant = saved.wake_variant;
     // Security: scrub any legacy plaintext secrets from localStorage immediately
-    if (saved.gemini_key !== undefined || saved.wifi_pass !== undefined || saved.wifi_ssid !== undefined) {
+    if (saved.gemini_key !== undefined || saved.wifi_pass !== undefined || saved.wifi_ssid !== undefined || saved.parent_pin !== undefined) {
       delete saved.gemini_key;
       delete saved.wifi_pass;
       delete saved.wifi_ssid;
+      delete saved.parent_pin;
       localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
     }
   } catch (_) {}
@@ -930,6 +932,10 @@ export function buildConfigObject({ includeSecrets = true } = {}) {
     obj.gemini_key = trimmedKey.length >= 20 ? trimmedKey : "__KEEP__";
     obj.wifi_ssid = state.wifi_ssid.trim();
     obj.wifi_pass = state.wifi_pass;
+    const trimmedPin = (state.parent_pin || "").trim();
+    if (trimmedPin.length > 0) {
+      obj.parent_pin = trimmedPin;
+    }
   }
   return obj;
 }
@@ -1002,6 +1008,14 @@ async function runUsbFlash({ configOnly = false, upgradeOnly = false }) {
   if (!("serial" in navigator)) {
     setStatus("flashStatus", d.stNoWebSerial, "err");
     return;
+  }
+
+  if (!upgradeOnly) {
+    const trimmedPin = (state.parent_pin || "").trim();
+    if (trimmedPin.length > 0 && (trimmedPin.length < 4 || trimmedPin.length > 32)) {
+      setStatus("flashStatus", d.stPinInvalid, "err");
+      return;
+    }
   }
 
   if (!upgradeOnly && !state.gemini_key.trim()) {
@@ -1192,6 +1206,8 @@ function hydrateInputs() {
   document.getElementById("txtCustomPrompt").value = state.custom_prompt;
   document.getElementById("inpWifiSsid").value = state.wifi_ssid;
   document.getElementById("inpWifiPass").value = state.wifi_pass;
+  const inpPin = document.getElementById("inpParentPin");
+  if (inpPin) inpPin.value = state.parent_pin || "";
   const selBoard = document.getElementById("selBoard");
   if (selBoard) selBoard.value = state.board || "waveshare175";
   const expNote = document.getElementById("boardExperimentalNote");
@@ -1342,6 +1358,12 @@ window.addEventListener("DOMContentLoaded", () => {
     state.wifi_pass = e.target.value;
     saveDraft();
   });
+  const inpParentPin = document.getElementById("inpParentPin");
+  if (inpParentPin) {
+    inpParentPin.addEventListener("input", (e) => {
+      state.parent_pin = e.target.value;
+    });
+  }
   const selBoard = document.getElementById("selBoard");
   if (selBoard) {
     selBoard.addEventListener("change", (e) => {

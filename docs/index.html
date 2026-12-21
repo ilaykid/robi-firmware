@@ -331,6 +331,23 @@
           </div>
 
           <div class="field">
+            <label for="inpParentPin" data-i18n="s5ParentPinLabel">Parent Portal PIN (for http://robi.local)</label>
+            <input
+              type="password"
+              id="inpParentPin"
+              class="ltr-input"
+              maxlength="32"
+              inputmode="numeric"
+              placeholder="e.g. 1234 (4–32 chars)"
+              data-i18n-placeholder="s5ParentPinPlaceholder"
+              autocomplete="new-password"
+              data-lpignore="true"
+              data-1p-ignore="true"
+            />
+            <small data-i18n-html="s5ParentPinNoteHtml">🔐 <strong>Local Portal Lock:</strong> Required to sign in at <code>http://robi.local</code>. Stored only as a salted hash inside HeyRobi's NVS (never saved in browser storage). Leave blank when updating settings to keep your existing PIN, or enter a new PIN over USB-C to reset a forgotten PIN.</small>
+          </div>
+
+          <div class="field">
             <label for="selBoard" data-i18n="s5BoardLabel">Target Hardware / Board Model</label>
             <select id="selBoard">
               <option value="waveshare175" data-i18n="optBoardWaveshare">Waveshare 1.75" AMOLED — Primary Tested Hardware (Recommended)</option>

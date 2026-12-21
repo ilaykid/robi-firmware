@@ -1,4 +1,5 @@
 #include "robi_http_portal.h"
+#include "robi_auth.h"
 #include "robi_config.h"
 #include "robi_gemini_live.h"
 #include "robi_imu.h"
@@ -18,6 +19,7 @@
 #include <cJSON.h>
 #include <esp_heap_caps.h>
 #include <esp_log.h>
+#include <esp_random.h>
 #include <esp_timer.h>
 #include <esp_wifi.h>
 #include <netinet/in.h>
@@ -34,19 +36,31 @@
 
 namespace {
 
-esp_err_t HandleIndexGet(httpd_req_t* req) {
-    httpd_resp_set_type(req, "text/html; charset=utf-8");
-    return httpd_resp_send(req, robi::kPortalHtml, sizeof(robi::kPortalHtml) - 1);
+std::mutex s_auth_mutex;
+robi::SessionManager s_sessions;
+robi::LoginRateLimiter s_login_limiter;
+
+int64_t NowMs() {
+    return esp_timer_get_time() / 1000LL;
 }
 
-esp_err_t HandleFaviconGet(httpd_req_t* req) {
-    httpd_resp_set_status(req, "204 No Content");
-    return httpd_resp_send(req, nullptr, 0);
+std::string GetHeaderValue(httpd_req_t* req, const char* name, size_t max_len) {
+    size_t len = httpd_req_get_hdr_value_len(req, name);
+    if (len == 0 || len > max_len) {
+        return {};
+    }
+    std::string val(len + 1, '\0');
+    if (httpd_req_get_hdr_value_str(req, name, val.data(), val.size()) != ESP_OK) {
+        return {};
+    }
+    val.resize(std::strlen(val.c_str()));
+    return val;
 }
 
-esp_err_t HandleConfigGet(httpd_req_t* req) {
-    std::string json = RobiConfig::GetInstance().ExportJson(/*mask_api_key=*/true);
+esp_err_t SendJsonResponse(httpd_req_t* req, const char* status, const std::string& json) {
+    httpd_resp_set_status(req, status);
     httpd_resp_set_type(req, "application/json; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     return httpd_resp_send(req, json.data(), json.size());
 }
 
@@ -64,31 +78,235 @@ esp_err_t ReadBody(httpd_req_t* req, std::string& out, size_t max_len) {
     return ESP_OK;
 }
 
-bool VerifyCsrfHeader(httpd_req_t* req) {
-    char tok[16] = {};
-    if (httpd_req_get_hdr_value_str(req, "X-Robi-Token", tok, sizeof(tok)) != ESP_OK ||
-        std::strcmp(tok, "1") != 0) {
-        httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Missing CSRF token");
+bool RequireAuth(httpd_req_t* req, std::string* csrf_out = nullptr, std::string* sid_out = nullptr) {
+    std::string cookie_hdr = GetHeaderValue(req, "Cookie", 512);
+    std::string sid = robi::ExtractCookieValue(cookie_hdr, robi::kSessionCookieName);
+    std::string expected_csrf;
+    bool valid = false;
+    {
+        std::lock_guard<std::mutex> lock(s_auth_mutex);
+        valid = !sid.empty() && s_sessions.ValidateSession(sid, NowMs(), &expected_csrf);
+    }
+    if (!valid) {
+        SendJsonResponse(req, "401 Unauthorized", "{\"error\":\"unauthorized\"}");
         return false;
     }
-    char origin[128] = {};
-    if (httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof(origin)) == ESP_OK && origin[0] != '\0') {
-        bool allowed = (std::strncmp(origin, "http://robi.local", 17) == 0) ||
-                       (std::strncmp(origin, "http://robi", 11) == 0) ||
-                       (std::strncmp(origin, "http://192.168.", 15) == 0) ||
-                       (std::strncmp(origin, "http://10.", 10) == 0) ||
-                       (std::strncmp(origin, "http://172.", 11) == 0);
-        if (!allowed) {
-            httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Origin not allowed");
-            return false;
-        }
+    if (csrf_out != nullptr) *csrf_out = std::move(expected_csrf);
+    if (sid_out != nullptr) *sid_out = std::move(sid);
+    return true;
+}
+
+bool VerifyCsrfHeader(httpd_req_t* req, const std::string& expected_csrf) {
+    std::string tok = GetHeaderValue(req, "X-Robi-Token", 64);
+    if (expected_csrf.empty() || !robi::ConstantTimeEqual(tok, expected_csrf)) {
+        SendJsonResponse(req, "403 Forbidden", "{\"error\":\"missing_or_invalid_csrf\"}");
+        return false;
+    }
+    std::string origin = GetHeaderValue(req, "Origin", 160);
+    if (!robi::IsAllowedLanOrigin(origin)) {
+        SendJsonResponse(req, "403 Forbidden", "{\"error\":\"origin_not_allowed\"}");
+        return false;
     }
     return true;
 }
 
+esp_err_t HandleIndexGet(httpd_req_t* req) {
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, robi::kPortalHtml, sizeof(robi::kPortalHtml) - 1);
+}
+
+esp_err_t HandleFaviconGet(httpd_req_t* req) {
+    httpd_resp_set_status(req, "204 No Content");
+    return httpd_resp_send(req, nullptr, 0);
+}
+
+esp_err_t HandleAuthStatusGet(httpd_req_t* req) {
+    bool pin_configured = RobiConfig::GetInstance().HasParentPin();
+    std::string cookie_hdr = GetHeaderValue(req, "Cookie", 512);
+    std::string sid = robi::ExtractCookieValue(cookie_hdr, robi::kSessionCookieName);
+    std::string csrf;
+    bool authed = false;
+    if (!sid.empty()) {
+        std::lock_guard<std::mutex> lock(s_auth_mutex);
+        authed = s_sessions.ValidateSession(sid, NowMs(), &csrf);
+    }
+
+    cJSON* root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "authenticated", authed);
+    cJSON_AddBoolToObject(root, "pin_configured", pin_configured);
+    if (authed) {
+        cJSON_AddStringToObject(root, "csrf_token", csrf.c_str());
+    }
+    char* printed = cJSON_PrintUnformatted(root);
+    std::string out = printed ? printed : "{\"authenticated\":false}";
+    if (printed) cJSON_free(printed);
+    cJSON_Delete(root);
+    if (!csrf.empty()) robi::SecureZero(csrf.data(), csrf.size());
+    return SendJsonResponse(req, "200 OK", out);
+}
+
+esp_err_t HandleAuthLoginPost(httpd_req_t* req) {
+    std::string origin = GetHeaderValue(req, "Origin", 160);
+    if (!robi::IsAllowedLanOrigin(origin)) {
+        return SendJsonResponse(req, "403 Forbidden", "{\"error\":\"origin_not_allowed\"}");
+    }
+
+    if (!RobiConfig::GetInstance().HasParentPin()) {
+        return SendJsonResponse(req, "403 Forbidden", "{\"error\":\"pin_not_configured\"}");
+    }
+
+    int64_t now_ms = NowMs();
+    int retry_after = 0;
+    {
+        std::lock_guard<std::mutex> lock(s_auth_mutex);
+        if (!s_login_limiter.CheckAllowed(now_ms, &retry_after)) {
+            std::string retry_hdr = std::to_string(retry_after);
+            httpd_resp_set_hdr(req, "Retry-After", retry_hdr.c_str());
+            return SendJsonResponse(req, "429 Too Many Requests",
+                                    "{\"error\":\"locked_out\",\"retry_after\":" + retry_hdr + "}");
+        }
+    }
+
+    std::string body;
+    if (ReadBody(req, body, 256) != ESP_OK) {
+        return SendJsonResponse(req, "400 Bad Request", "{\"error\":\"invalid_body\"}");
+    }
+    cJSON* root = cJSON_ParseWithLength(body.data(), body.size());
+    robi::SecureZero(body.data(), body.size());
+    if (!root || !cJSON_IsObject(root)) {
+        if (root) cJSON_Delete(root);
+        return SendJsonResponse(req, "400 Bad Request", "{\"error\":\"invalid_json\"}");
+    }
+    const cJSON* pin_item = cJSON_GetObjectItemCaseSensitive(root, "pin");
+    std::string pin =
+        (cJSON_IsString(pin_item) && pin_item->valuestring != nullptr) ? pin_item->valuestring : "";
+    cJSON_Delete(root);
+
+    bool ok = RobiConfig::GetInstance().VerifyParentPin(pin);
+    if (!pin.empty()) robi::SecureZero(pin.data(), pin.size());
+
+    if (!ok) {
+        int remaining = 0;
+        bool locked = false;
+        {
+            std::lock_guard<std::mutex> lock(s_auth_mutex);
+            locked = s_login_limiter.RecordFailure(NowMs(), &retry_after, &remaining);
+        }
+        if (locked) {
+            ESP_LOGW(TAG, "Parent portal login locked out for %d seconds after repeated failures",
+                     retry_after);
+            std::string retry_hdr = std::to_string(retry_after);
+            httpd_resp_set_hdr(req, "Retry-After", retry_hdr.c_str());
+            return SendJsonResponse(req, "429 Too Many Requests",
+                                    "{\"error\":\"locked_out\",\"retry_after\":" + retry_hdr + "}");
+        }
+        return SendJsonResponse(
+            req, "401 Unauthorized",
+            "{\"error\":\"invalid_pin\",\"remaining_attempts\":" + std::to_string(remaining) + "}");
+    }
+
+    robi::SessionTokens tokens;
+    {
+        std::lock_guard<std::mutex> lock(s_auth_mutex);
+        s_login_limiter.RecordSuccess();
+        tokens = s_sessions.CreateSession(
+            NowMs(), [](uint8_t* buf, size_t len) { esp_fill_random(buf, len); });
+    }
+
+    std::string set_cookie =
+        std::string(robi::kSessionCookieName) + "=" + tokens.sid +
+        "; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200";
+    httpd_resp_set_hdr(req, "Set-Cookie", set_cookie.c_str());
+    std::string resp = "{\"ok\":true,\"csrf_token\":\"" + tokens.csrf_token + "\"}";
+    esp_err_t ret = SendJsonResponse(req, "200 OK", resp);
+    robi::SecureZero(set_cookie.data(), set_cookie.size());
+    robi::SecureZero(tokens.sid.data(), tokens.sid.size());
+    robi::SecureZero(tokens.csrf_token.data(), tokens.csrf_token.size());
+    robi::SecureZero(resp.data(), resp.size());
+    return ret;
+}
+
+esp_err_t HandleAuthLogoutPost(httpd_req_t* req) {
+    std::string csrf, sid;
+    if (!RequireAuth(req, &csrf, &sid)) {
+        return ESP_OK;
+    }
+    if (!VerifyCsrfHeader(req, csrf)) {
+        return ESP_OK;
+    }
+    {
+        std::lock_guard<std::mutex> lock(s_auth_mutex);
+        s_sessions.RevokeSession(sid);
+    }
+    static constexpr const char* kClearCookie =
+        "robi_sid=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0";
+    httpd_resp_set_hdr(req, "Set-Cookie", kClearCookie);
+    return SendJsonResponse(req, "200 OK", "{\"ok\":true}");
+}
+
+esp_err_t HandleAuthPinPost(httpd_req_t* req) {
+    std::string csrf, sid;
+    if (!RequireAuth(req, &csrf, &sid)) {
+        return ESP_OK;
+    }
+    if (!VerifyCsrfHeader(req, csrf)) {
+        return ESP_OK;
+    }
+    std::string body;
+    if (ReadBody(req, body, 256) != ESP_OK) {
+        return SendJsonResponse(req, "400 Bad Request", "{\"error\":\"invalid_body\"}");
+    }
+    cJSON* root = cJSON_ParseWithLength(body.data(), body.size());
+    robi::SecureZero(body.data(), body.size());
+    if (!root || !cJSON_IsObject(root)) {
+        if (root) cJSON_Delete(root);
+        return SendJsonResponse(req, "400 Bad Request", "{\"error\":\"invalid_json\"}");
+    }
+    const cJSON* cur_it = cJSON_GetObjectItemCaseSensitive(root, "current_pin");
+    const cJSON* new_it = cJSON_GetObjectItemCaseSensitive(root, "new_pin");
+    std::string cur_pin =
+        (cJSON_IsString(cur_it) && cur_it->valuestring != nullptr) ? cur_it->valuestring : "";
+    std::string new_pin =
+        (cJSON_IsString(new_it) && new_it->valuestring != nullptr) ? new_it->valuestring : "";
+    cJSON_Delete(root);
+
+    bool cur_ok = RobiConfig::GetInstance().VerifyParentPin(cur_pin);
+    if (!cur_pin.empty()) robi::SecureZero(cur_pin.data(), cur_pin.size());
+    if (!cur_ok) {
+        if (!new_pin.empty()) robi::SecureZero(new_pin.data(), new_pin.size());
+        return SendJsonResponse(req, "401 Unauthorized", "{\"error\":\"invalid_current_pin\"}");
+    }
+
+    std::string err;
+    bool updated = RobiConfig::GetInstance().SetParentPin(new_pin, err);
+    if (!new_pin.empty()) robi::SecureZero(new_pin.data(), new_pin.size());
+    if (!updated) {
+        return SendJsonResponse(req, "400 Bad Request", "{\"error\":\"invalid_new_pin\"}");
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(s_auth_mutex);
+        s_sessions.RevokeOtherSessions(sid);
+    }
+    return SendJsonResponse(req, "200 OK", "{\"ok\":true}");
+}
+
+esp_err_t HandleConfigGet(httpd_req_t* req) {
+    if (!RequireAuth(req)) {
+        return ESP_OK;
+    }
+    std::string json = RobiConfig::GetInstance().ExportJson(/*mask_api_key=*/true);
+    return SendJsonResponse(req, "200 OK", json);
+}
+
 esp_err_t HandleConfigPost(httpd_req_t* req) {
-    if (!VerifyCsrfHeader(req)) {
-        return ESP_FAIL;
+    std::string csrf;
+    if (!RequireAuth(req, &csrf)) {
+        return ESP_OK;
+    }
+    if (!VerifyCsrfHeader(req, csrf)) {
+        return ESP_OK;
     }
     std::string body;
     if (ReadBody(req, body, RobiConfig::kMaxConfigJsonBytes) != ESP_OK) {
@@ -133,13 +351,12 @@ esp_err_t HandleConfigPost(httpd_req_t* req) {
 }
 
 esp_err_t HandleStatusGet(httpd_req_t* req) {
+    if (!RequireAuth(req)) {
+        return ESP_OK;
+    }
     bool include_ui = false;
     char query_buf[64] = {};
     if (httpd_req_get_url_query_str(req, query_buf, sizeof(query_buf)) == ESP_OK) {
-        char day_buf[16] = {};
-        if (httpd_query_key_value(query_buf, "day", day_buf, sizeof(day_buf)) == ESP_OK) {
-            RobiConfig::GetInstance().SyncUsageDay(day_buf);
-        }
         char ui_buf[8] = {};
         if (httpd_query_key_value(query_buf, "ui", ui_buf, sizeof(ui_buf)) == ESP_OK &&
             ui_buf[0] == '1') {
@@ -307,22 +524,29 @@ esp_err_t HandleStatusGet(httpd_req_t* req) {
     cJSON_Delete(root);
 
     httpd_resp_set_type(req, "application/json; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     return httpd_resp_send(req, out.data(), out.size());
 }
 
 esp_err_t HandleMemoryClearPost(httpd_req_t* req) {
-    if (!VerifyCsrfHeader(req)) {
-        return ESP_FAIL;
+    std::string csrf;
+    if (!RequireAuth(req, &csrf)) {
+        return ESP_OK;
+    }
+    if (!VerifyCsrfHeader(req, csrf)) {
+        return ESP_OK;
     }
     RobiConfig::GetInstance().ClearMemoryNotes();
-    httpd_resp_set_type(req, "application/json; charset=utf-8");
-    const char* ok = "{\"ok\":true}";
-    return httpd_resp_send(req, ok, std::strlen(ok));
+    return SendJsonResponse(req, "200 OK", "{\"ok\":true}");
 }
 
 esp_err_t HandleControlPost(httpd_req_t* req) {
-    if (!VerifyCsrfHeader(req)) {
-        return ESP_FAIL;
+    std::string csrf;
+    if (!RequireAuth(req, &csrf)) {
+        return ESP_OK;
+    }
+    if (!VerifyCsrfHeader(req, csrf)) {
+        return ESP_OK;
     }
     std::string body;
     if (ReadBody(req, body, 1024) != ESP_OK) {
@@ -467,6 +691,10 @@ esp_err_t HandleControlPost(httpd_req_t* req) {
         RobiConfig::GetInstance().ResetDailyUsage();
         GeminiLiveProtocol::ResetModelCooldowns();
     }
+    const cJSON* sync_day = cJSON_GetObjectItemCaseSensitive(root, "sync_usage_day");
+    if (cJSON_IsString(sync_day) && sync_day->valuestring != nullptr && sync_day->valuestring[0] != '\0') {
+        RobiConfig::GetInstance().SyncUsageDay(sync_day->valuestring);
+    }
     cJSON_Delete(root);
 
     httpd_resp_set_type(req, "application/json; charset=utf-8");
@@ -529,8 +757,8 @@ const char* GetJsonStr2(const cJSON* obj, const char* k1, const char* k2) {
 }
 
 esp_err_t HandleVoicesGet(httpd_req_t* req) {
-    if (!VerifyCsrfHeader(req)) {
-        return ESP_FAIL;
+    if (!RequireAuth(req)) {
+        return ESP_OK;
     }
     auto cfg = RobiConfig::GetInstance().Get();
     if (cfg.gemini_key.empty()) {
@@ -682,7 +910,7 @@ void RobiHttpPortal::Start() {
 
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = 80;
-    config.max_uri_handlers = 12;
+    config.max_uri_handlers = 16;
     config.max_open_sockets = 4;
     config.backlog_conn = 4;
     config.recv_wait_timeout = 5;
@@ -694,6 +922,10 @@ void RobiHttpPortal::Start() {
         static const httpd_uri_t kUris[] = {
             {"/", HTTP_GET, HandleIndexGet, nullptr},
             {"/favicon.ico", HTTP_GET, HandleFaviconGet, nullptr},
+            {"/api/auth/status", HTTP_GET, HandleAuthStatusGet, nullptr},
+            {"/api/auth/login", HTTP_POST, HandleAuthLoginPost, nullptr},
+            {"/api/auth/logout", HTTP_POST, HandleAuthLogoutPost, nullptr},
+            {"/api/auth/pin", HTTP_POST, HandleAuthPinPost, nullptr},
             {"/api/config", HTTP_GET, HandleConfigGet, nullptr},
             {"/api/config", HTTP_POST, HandleConfigPost, nullptr},
             {"/api/status", HTTP_GET, HandleStatusGet, nullptr},
@@ -752,6 +984,10 @@ void RobiHttpPortal::Stop() {
     if (server_ != nullptr) {
         httpd_stop(server_);
         server_ = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(s_auth_mutex);
+            s_sessions.RevokeAllSessions();
+        }
         ESP_LOGI(TAG, "Robi Parent Portal stopped");
     }
 }

@@ -60,6 +60,9 @@ button{cursor:pointer;border:none;border-radius:12px;padding:11px 16px;font-weig
 .vl-list{display:grid;grid-template-columns:1fr;gap:7px;margin-top:10px;max-height:280px;overflow-y:auto}
 .vl-item{background:#0d162c;border:1px solid #223357;border-radius:10px;padding:9px 11px;cursor:pointer;text-align:right;color:var(--txt);width:100%;font-weight:400}
 .vl-item.sel{border-color:var(--cyan);background:#0f213d}
+.auth-card{max-width:420px;margin:28px auto;text-align:center}
+.auth-err{color:#fca5a5;font-size:.86rem;min-height:1.2em;margin-top:8px}
+.auth-notice{background:#172554;border:1px solid #1d4ed8;border-radius:12px;padding:12px;font-size:.86rem;color:#bfdbfe;line-height:1.55;text-align:right;margin-top:10px}
 </style>
 </head>
 <body>
@@ -67,8 +70,28 @@ button{cursor:pointer;border:none;border-radius:12px;padding:11px 16px;font-weig
   <header>
     <h1>🤖 HeyRobi — ניהול בית</h1>
     <div class="sub">ניהול אלחוטי מקומי — כל השינויים מתעדכנים מיד על המכשיר</div>
-    <div class="status-bar" id="statusBar"><span class="pill">טוען נתונים...</span></div>
+    <div class="status-bar" id="statusBar"><span class="pill">🔒 נדרשת הזדהות הורים</span></div>
+    <div id="authHeaderActions" style="display:none;margin-top:10px">
+      <button type="button" class="btn-sec" onclick="doLogout()">🔒 התנתק מפורטל ההורים</button>
+    </div>
   </header>
+
+  <div class="card auth-card" id="authGate">
+    <h2 style="justify-content:center">🔐 כניסת הורים מאובטחת</h2>
+    <div id="pinLoginForm">
+      <div class="sub" style="margin-bottom:12px">הזינו את קוד ה-PIN שהגדרתם לרובי כדי לנהל הגדרות, ילדים וזיכרונות</div>
+      <input type="password" id="loginPin" dir="ltr" inputmode="numeric" autocomplete="current-password" placeholder="הזינו קוד PIN להורים" onkeydown="if(event.key==='Enter'){event.preventDefault();doLogin();}">
+      <button type="button" class="btn-main" id="loginBtn" onclick="doLogin()" style="margin-top:12px">🔓 כניסה לפורטל ההורים</button>
+      <div class="auth-err" id="loginErr"></div>
+    </div>
+    <div id="pinSetupNotice" class="auth-notice" style="display:none">
+      <strong>⚠️ טרם הוגדר קוד PIN להורים במכשיר זה</strong><br>
+      מטעמי אבטחה, הגישה אל <code>http://robi.local</code> נעולה עד להגדרת קוד PIN בחיבור USB-C.<br>
+      חברו את רובי למחשב, פתחו את אשף ההתקנה, הזינו קוד PIN בשלב 5 ולחצו על <strong>עדכון הגדרות בלבד ב-USB</strong> (שנייה אחת — כל הזיכרונות וה-WiFi נשמרים).
+    </div>
+  </div>
+
+  <div id="portalMain" style="display:none">
 
   <div class="card">
     <h2>🔑 מפתח Gemini, מודל וקול</h2>
@@ -266,7 +289,26 @@ button{cursor:pointer;border:none;border-radius:12px;padding:11px 16px;font-weig
     </div>
   </div>
 
+  <div class="card">
+    <h2>🔐 קוד PIN להורים (אבטחת הפורטל)</h2>
+    <div style="color:var(--muted);font-size:.83rem;margin-bottom:8px">ניתן לשנות את קוד ה-PIN כאן בכל עת. אם שכחתם את הקוד, חברו את רובי בכבל USB-C והגדירו קוד חדש באשף ההתקנה.</div>
+    <div class="row">
+      <div>
+        <label>קוד PIN נוכחי</label>
+        <input type="password" id="curPin" dir="ltr" inputmode="numeric" autocomplete="current-password" placeholder="••••">
+      </div>
+      <div>
+        <label>קוד PIN חדש (4–32 תווים)</label>
+        <input type="password" id="newPin" dir="ltr" inputmode="numeric" autocomplete="new-password" placeholder="••••">
+      </div>
+    </div>
+    <label>אימות קוד PIN חדש</label>
+    <input type="password" id="confirmPin" dir="ltr" inputmode="numeric" autocomplete="new-password" placeholder="••••">
+    <button type="button" class="btn-sec" style="margin-top:10px;border-color:var(--cyan);color:var(--cyan)" onclick="changePin()">🔑 עדכן קוד PIN</button>
+  </div>
+
   <button type="button" class="btn-main" onclick="saveAll()">💾 שמור והחל מיד על רובי</button>
+  </div>
 </div>
 <div class="toast" id="toast"></div>
 
@@ -292,6 +334,106 @@ const DEF_ACTS=[
   {label:'סיפור',prompt:'בוא נמשיך או נמציא יחד סיפור הרפתקאות'}
 ];
 let state={theme:'cyber_cyan',face_style:'cyber_visor',custom_topics:[],kids:[]};
+let csrfToken='';
+let statusTimer=null;
+let lastSyncedDay='';
+
+function showAuthGate(pinConfigured,errMsg){
+  csrfToken='';
+  if(statusTimer){clearInterval(statusTimer);statusTimer=null;}
+  document.getElementById('portalMain').style.display='none';
+  document.getElementById('authHeaderActions').style.display='none';
+  document.getElementById('authGate').style.display='block';
+  document.getElementById('statusBar').innerHTML='<span class="pill">🔒 נדרשת הזדהות הורים</span>';
+  const form=document.getElementById('pinLoginForm');
+  const notice=document.getElementById('pinSetupNotice');
+  if(pinConfigured===false){
+    form.style.display='none';
+    notice.style.display='block';
+  }else{
+    form.style.display='block';
+    notice.style.display='none';
+  }
+  const errEl=document.getElementById('loginErr');
+  if(errEl)errEl.textContent=errMsg||'';
+}
+
+function showDashboard(){
+  document.getElementById('authGate').style.display='none';
+  document.getElementById('portalMain').style.display='block';
+  document.getElementById('authHeaderActions').style.display='block';
+  if(!statusTimer)statusTimer=setInterval(refreshStatusOnly,5000);
+}
+
+async function apiFetch(url,opts={}){
+  const cfg=Object.assign({credentials:'same-origin'},opts);
+  const headers=Object.assign({},opts.headers||{});
+  const method=(cfg.method||'GET').toUpperCase();
+  if(method!=='GET'&&method!=='HEAD'&&csrfToken){
+    headers['X-Robi-Token']=csrfToken;
+  }
+  cfg.headers=headers;
+  const r=await fetch(url,cfg);
+  if(r.status===401){
+    showAuthGate(true,'פג תוקף ההתחברות — נא להזין שוב קוד PIN');
+  }
+  return r;
+}
+
+async function doLogin(){
+  const inp=document.getElementById('loginPin');
+  const errEl=document.getElementById('loginErr');
+  const btn=document.getElementById('loginBtn');
+  const pin=(inp.value||'').trim();
+  if(!pin){errEl.textContent='נא להזין קוד PIN';return;}
+  btn.disabled=true;errEl.textContent='';
+  try{
+    const r=await fetch('/api/auth/login',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin})});
+    const d=await r.json().catch(()=>({}));
+    if(r.ok&&d.ok){
+      inp.value='';
+      csrfToken=d.csrf_token||'';
+      showDashboard();
+      await loadAll();
+      return;
+    }
+    if(r.status===429){
+      errEl.textContent=`יותר מדי ניסיונות שגויים — נסו שוב בעוד ${d.retry_after||60} שניות`;
+    }else if(d.error==='pin_not_configured'){
+      showAuthGate(false,'');
+    }else{
+      const rem=d.remaining_attempts!==undefined?` (נותרו ${d.remaining_attempts} ניסיונות)`:'';
+      errEl.textContent='קוד PIN שגוי'+rem;
+    }
+  }catch(e){errEl.textContent='שגיאת תקשורת מול רובי';}
+  finally{btn.disabled=false;}
+}
+
+async function doLogout(){
+  try{await apiFetch('/api/auth/logout',{method:'POST'});}catch(e){}
+  showAuthGate(true,'התנתקת בהצלחה');
+}
+
+async function changePin(){
+  const cur=document.getElementById('curPin').value.trim();
+  const nw=document.getElementById('newPin').value.trim();
+  const cf=document.getElementById('confirmPin').value.trim();
+  if(!cur||!nw){showToast('נא למלא קוד נוכחי וקוד חדש',true);return;}
+  if(nw.length<4||nw.length>32){showToast('קוד PIN חייב להיות בין 4 ל-32 תווים',true);return;}
+  if(nw!==cf){showToast('אימות קוד ה-PIN החדש אינו תואם',true);return;}
+  try{
+    const r=await apiFetch('/api/auth/pin',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({current_pin:cur,new_pin:nw})});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok){
+      showToast(d.error==='invalid_current_pin'?'קוד ה-PIN הנוכחי שגוי':'שגיאה בעדכון קוד ה-PIN',true);
+      return;
+    }
+    document.getElementById('curPin').value='';
+    document.getElementById('newPin').value='';
+    document.getElementById('confirmPin').value='';
+    showToast('קוד ה-PIN עודכן בהצלחה!');
+  }catch(e){showToast('שגיאת תקשורת בעדכון הקוד',true);}
+}
 
 function showToast(msg,err){
   const t=document.getElementById('toast');
@@ -386,12 +528,13 @@ function addKid(){
 function removeKid(i){state.kids.splice(i,1);renderKids();}
 
 async function sendCtrl(body){
-  try{await fetch('/api/control',{method:'POST',headers:{'Content-Type':'application/json','X-Robi-Token':'1'},body:JSON.stringify(body)});}catch(e){}
+  try{await apiFetch('/api/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});}catch(e){}
 }
 function testEmo(e){sendCtrl({emotion:e});}
 
 async function clearMem(){
-  await fetch('/api/memory/clear',{method:'POST',headers:{'X-Robi-Token':'1'}});
+  const r=await apiFetch('/api/memory/clear',{method:'POST'});
+  if(!r.ok)return;
   document.getElementById('memList').innerHTML='<li>אין זיכרונות שמורים עדיין</li>';
   showToast('הזיכרונות נוקו');
 }
@@ -585,7 +728,7 @@ async function searchPortalVoices(append){
   if(append&&vlNextToken)p.set('page_token',vlNextToken);
   btn.disabled=true;st.textContent='טוען קולות מ-Google...';
   try{
-    const r=await fetch('/api/voices?'+p.toString(),{headers:{'X-Robi-Token':'1'}});
+    const r=await apiFetch('/api/voices?'+p.toString());
     const d=await r.json();
     if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
     const list=d.voices||[];
@@ -617,7 +760,7 @@ async function saveAll(){
     kids:state.kids.filter(k=>k.name&&k.name.trim())
   };
   try{
-    const r=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json','X-Robi-Token':'1'},body:JSON.stringify(payload)});
+    const r=await apiFetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
     if(!r.ok){const et=await r.text().catch(()=>'');throw new Error(et||('HTTP '+r.status));}
     document.getElementById('geminiKey').value='';
     showToast('ההגדרות נשמרו והוחלו על רובי!');
@@ -631,10 +774,21 @@ function getLocalIsoDay(){
   return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 }
 
+function syncUsageDayIfNeeded(st){
+  const today=getLocalIsoDay();
+  if(today&&st&&st.usage_day!==today&&lastSyncedDay!==today){
+    lastSyncedDay=today;
+    sendCtrl({sync_usage_day:today});
+  }
+}
+
 async function refreshStatusOnly(){
+  if(!csrfToken)return;
   try{
-    const sr=await fetch('/api/status?day='+encodeURIComponent(getLocalIsoDay()));
+    const sr=await apiFetch('/api/status');
+    if(!sr.ok)return;
     const st=await sr.json();
+    syncUsageDayIfNeeded(st);
     const actMod=st.active_model||st.last_model||'מוכן';
     document.getElementById('statusBar').innerHTML=`
       <span class="pill">📶 ${esc(st.ssid||'WiFi')} (${st.rssi||0} dBm)</span>
@@ -652,9 +806,11 @@ async function refreshStatusOnly(){
 
 async function loadAll(){
   try{
-    const [cr,sr]=await Promise.all([fetch('/api/config'),fetch('/api/status?day='+encodeURIComponent(getLocalIsoDay()))]);
+    const [cr,sr]=await Promise.all([apiFetch('/api/config'),apiFetch('/api/status')]);
+    if(!cr.ok||!sr.ok)return;
     const cfg=await cr.json();
     const st=await sr.json();
+    syncUsageDayIfNeeded(st);
     document.getElementById('botName').value=cfg.bot_name||'רובי';
     document.getElementById('personaMode').value=cfg.persona_mode||((cfg.kids&&cfg.kids.length)?'hybrid':'assistant');
     document.getElementById('preferredModel').value=cfg.preferred_model||'auto';
@@ -690,8 +846,22 @@ async function loadAll(){
     }
   }catch(e){}
 }
-loadAll();
-setInterval(refreshStatusOnly,5000);
+async function checkAuthAndBoot(){
+  try{
+    const r=await fetch('/api/auth/status',{credentials:'same-origin'});
+    const d=await r.json();
+    if(d.authenticated){
+      csrfToken=d.csrf_token||'';
+      showDashboard();
+      await loadAll();
+    }else{
+      showAuthGate(d.pin_configured!==false,'');
+    }
+  }catch(e){
+    showAuthGate(true,'');
+  }
+}
+checkAuthAndBoot();
 </script>
 </body>
 </html>)ROBIHTML";

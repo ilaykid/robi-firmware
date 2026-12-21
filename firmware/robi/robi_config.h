@@ -53,6 +53,9 @@ struct RobiConfigData {
     std::vector<std::string> custom_topics;
     std::string custom_prompt;
     std::vector<RobiKid> kids;
+    // Parent Portal credential material (persisted in separate NVS keys; NEVER exported in JSON)
+    std::string pin_salt;
+    std::string pin_hash;
 
     bool HasSameSessionParams(const RobiConfigData& o) const {
         if (bot_name != o.bot_name || gemini_key != o.gemini_key ||
@@ -83,6 +86,11 @@ public:
     RobiConfigData Get() const;
     bool HasApiKey() const;
     bool HasKids() const;
+
+    // Parent Portal PIN authentication (salted PBKDF2-HMAC-SHA256 persisted in NVS)
+    bool HasParentPin() const;
+    bool VerifyParentPin(const std::string& pin) const;
+    bool SetParentPin(const std::string& new_pin, std::string& err_out);
 
     // Active conversation persona scope:
     // - "assistant"    -> Adult personal assistant mode
@@ -135,10 +143,13 @@ private:
     using TurnPair = std::pair<std::string, std::string>;
 
     bool ParseIntoLocked(const std::string& json_str, bool keep_existing_key_if_sentinel,
-                         std::string& wifi_ssid_out, std::string& wifi_pass_out,
-                         std::string& err_out);
+                         bool allow_pin_import, std::string& wifi_ssid_out,
+                         std::string& wifi_pass_out, std::string& err_out,
+                         bool* pin_updated_out = nullptr);
     std::string SerializeLocked(bool mask_api_key) const;
     bool SaveConfigToNvsLocked(const std::string& serialized);
+    void LoadPinAuthFromNvsLocked();
+    bool SavePinAuthToNvsLocked() const;
     std::string EffectiveScopeLocked() const;
     std::vector<std::string>& FindOrCreateScopeMemoriesLocked(const std::string& scope);
     std::vector<TurnPair>& FindOrCreateScopeDialogueLocked(const std::string& scope);

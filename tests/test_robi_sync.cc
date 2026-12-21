@@ -1,4 +1,5 @@
 #include "../firmware/robi/robi_audio_sync.h"
+#include "../firmware/robi/robi_auth.h"
 #include "../firmware/robi/robi_face_math.h"
 #include "../firmware/robi/robi_games.h"
 #include "../firmware/robi/robi_imu.h"
@@ -758,6 +759,174 @@ void TestDacCursorMultiTurnEmotionsAndOddWrap() {
     for (size_t i = 0; i < 777; ++i) assert(verify_buf[3000 + i] == static_cast<int16_t>(20000 + i));
 }
 
+void TestParentPinAuthAndSessions() {
+    // 1. Official SHA-256 test vector ("abc")
+    {
+        uint8_t digest[32] = {};
+        robi::Sha256::Hash(reinterpret_cast<const uint8_t*>("abc"), 3, digest);
+        assert(robi::HexEncode(digest, 32) ==
+               "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    // 2. Official PBKDF2-HMAC-SHA256 test vectors (password="password", salt="salt", c=1 & c=2, dkLen=32)
+    {
+        uint8_t dk1[32] = {};
+        robi::Pbkdf2HmacSha256(reinterpret_cast<const uint8_t*>("password"), 8,
+                               reinterpret_cast<const uint8_t*>("salt"), 4, 1, dk1, 32);
+        assert(robi::HexEncode(dk1, 32) ==
+               "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b");
+
+        uint8_t dk2[32] = {};
+        robi::Pbkdf2HmacSha256(reinterpret_cast<const uint8_t*>("password"), 8,
+                               reinterpret_cast<const uint8_t*>("salt"), 4, 2, dk2, 32);
+        assert(robi::HexEncode(dk2, 32) ==
+               "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43");
+    }
+
+    // 3. Parent PIN validation, salted hashing & constant-time verification
+    {
+        assert(!robi::IsValidParentPin(""));
+        assert(!robi::IsValidParentPin("123"));
+        assert(!robi::IsValidParentPin("    "));
+        assert(!robi::IsValidParentPin("12\n34"));
+        assert(!robi::IsValidParentPin(std::string(33, '9')));
+        assert(robi::IsValidParentPin("1234"));
+        assert(robi::IsValidParentPin("MySecretPin!2026"));
+
+        const std::string salt_a = "00112233445566778899aabbccddeeff";
+        const std::string salt_b = "ffeeddccbbaa99887766554433221100";
+        std::string hash_a, hash_b;
+        assert(robi::HashParentPinHex("4829", salt_a, hash_a));
+        assert(robi::HashParentPinHex("4829", salt_b, hash_b));
+        assert(hash_a.size() == robi::kHashHexLen);
+        assert(hash_a != hash_b);  // Different per-device salts yield distinct hashes
+        assert(robi::VerifyParentPinHex("4829", salt_a, hash_a));
+        assert(!robi::VerifyParentPinHex("4828", salt_a, hash_a));
+        assert(!robi::VerifyParentPinHex("4829", salt_b, hash_a));
+        assert(!robi::VerifyParentPinHex("", salt_a, hash_a));
+    }
+
+    // 4. Cookie extraction & strict LAN Origin allowlist
+    {
+        assert(robi::ExtractCookieValue("robi_sid=0123456789abcdef0123456789abcdef", "robi_sid") ==
+               "0123456789abcdef0123456789abcdef");
+        assert(robi::ExtractCookieValue("foo=bar; my_robi_sid=bad; robi_sid=good123; robi_sid_2=nope",
+                                        "robi_sid") == "good123");
+        assert(robi::ExtractCookieValue("other=1; foo=2", "robi_sid").empty());
+
+        assert(robi::IsAllowedLanOrigin(""));
+        assert(robi::IsAllowedLanOrigin("http://robi.local"));
+        assert(robi::IsAllowedLanOrigin("http://robi.local:80"));
+        assert(robi::IsAllowedLanOrigin("http://robi"));
+        assert(robi::IsAllowedLanOrigin("http://192.168.1.42"));
+        assert(robi::IsAllowedLanOrigin("http://10.0.0.15:80"));
+        assert(robi::IsAllowedLanOrigin("http://172.16.4.9"));
+        assert(robi::IsAllowedLanOrigin("http://172.31.255.1"));
+        assert(!robi::IsAllowedLanOrigin("http://robi.evil.com"));
+        assert(!robi::IsAllowedLanOrigin("https://robi.local"));
+        assert(!robi::IsAllowedLanOrigin("http://172.32.0.1"));
+        assert(!robi::IsAllowedLanOrigin("http://8.8.8.8"));
+        assert(!robi::IsAllowedLanOrigin("http://192.168.1.42/path"));
+    }
+
+    // 5. Bounded SessionManager (max 4 sessions, LRU eviction, idle & absolute TTLs) + EvaluateRequestAuth
+    {
+        robi::SessionManager sm;
+        uint8_t rng_seed = 1;
+        auto det_rng = [&](uint8_t* buf, size_t len) {
+            for (size_t i = 0; i < len; ++i) buf[i] = static_cast<uint8_t>(rng_seed++);
+        };
+
+        int64_t t = 100000;
+        // Unauthenticated requests MUST fail with 401 even when legacy X-Robi-Token: 1 is present!
+        auto unauth_get = robi::EvaluateRequestAuth(sm, "", false, "1", "", t);
+        assert(unauth_get.http_status == 401);
+        auto unauth_post = robi::EvaluateRequestAuth(sm, "", true, "1", "http://robi.local", t);
+        assert(unauth_post.http_status == 401);
+        auto bad_cookie = robi::EvaluateRequestAuth(
+            sm, "robi_sid=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", false, "1", "", t);
+        assert(bad_cookie.http_status == 401);
+
+        auto s1 = sm.CreateSession(t, det_rng);
+        assert(s1.sid.size() == robi::kSessionTokenHexLen);
+        assert(s1.csrf_token.size() == robi::kSessionTokenHexLen);
+        assert(s1.sid != s1.csrf_token);
+        std::string c1 = "robi_sid=" + s1.sid;
+
+        // Valid GET passes; POST requires exact per-session CSRF token (static "1" rejected with 403)
+        assert(robi::EvaluateRequestAuth(sm, c1, false, "", "", t + 1000).http_status == 200);
+        assert(robi::EvaluateRequestAuth(sm, c1, true, "1", "http://robi.local", t + 1000).http_status == 403);
+        assert(robi::EvaluateRequestAuth(sm, c1, true, s1.csrf_token, "http://evil.com", t + 1000).http_status == 403);
+        assert(robi::EvaluateRequestAuth(sm, c1, true, s1.csrf_token, "http://robi.local", t + 1000).http_status == 200);
+
+        // Create 4 more sessions -> table stays bounded at 4 and evicts LRU (s1)
+        auto s2 = sm.CreateSession(t + 2000, det_rng);
+        auto s3 = sm.CreateSession(t + 3000, det_rng);
+        auto s4 = sm.CreateSession(t + 4000, det_rng);
+        assert(sm.ActiveCount(t + 4000) == 4);
+        auto s5 = sm.CreateSession(t + 5000, det_rng);
+        assert(sm.ActiveCount(t + 5000) == 4);
+        assert(!sm.ValidateSession(s1.sid, t + 5000));  // LRU s1 evicted
+        assert(sm.ValidateSession(s2.sid, t + 5000));
+        assert(sm.ValidateSession(s5.sid, t + 5000));
+
+        // RevokeOtherSessions keeps only s5 (e.g. after PIN rotation)
+        sm.RevokeOtherSessions(s5.sid);
+        assert(sm.ActiveCount(t + 5000) == 1);
+        assert(!sm.ValidateSession(s2.sid, t + 5000));
+        assert(!sm.ValidateSession(s3.sid, t + 5000));
+        assert(!sm.ValidateSession(s4.sid, t + 5000));
+        assert(sm.ValidateSession(s5.sid, t + 5000));
+
+        // Idle TTL (30m) expires inactive session
+        assert(!sm.ValidateSession(s5.sid, t + 5000 + robi::kSessionIdleTtlMs));
+
+        // Absolute TTL (12h) expires even continuously-active session
+        auto s6 = sm.CreateSession(t, det_rng);
+        int64_t cur = t;
+        for (int step = 0; step < 23; ++step) {
+            cur += 25LL * 60 * 1000;  // 25 min < 30 min idle TTL
+            assert(sm.ValidateSession(s6.sid, cur));
+        }
+        assert(!sm.ValidateSession(s6.sid, t + robi::kSessionAbsoluteTtlMs));
+
+        // Logout revokes session immediately
+        auto s7 = sm.CreateSession(t, det_rng);
+        assert(sm.ValidateSession(s7.sid, t + 10));
+        sm.RevokeSession(s7.sid);
+        assert(!sm.ValidateSession(s7.sid, t + 20));
+    }
+
+    // 6. LoginRateLimiter (5 failed attempts -> 60-second lockout -> cooldown expiry & reset)
+    {
+        robi::LoginRateLimiter lim;
+        int64_t t = 50000;
+        int retry = 0, rem = 0;
+        for (int i = 1; i <= 4; ++i) {
+            assert(lim.CheckAllowed(t, &retry));
+            assert(!lim.RecordFailure(t, &retry, &rem));
+            assert(rem == 5 - i);
+        }
+        assert(lim.CheckAllowed(t, &retry));
+        assert(lim.RecordFailure(t, &retry, &rem));
+        assert(retry == 60 && rem == 0);
+
+        // During cooldown: blocked with accurate Retry-After
+        assert(!lim.CheckAllowed(t + 15000, &retry));
+        assert(retry == 45);
+        assert(!lim.CheckAllowed(t + 59500, &retry));
+        assert(retry == 1);
+
+        // After 60s cooldown: allowed again and counter reset
+        assert(lim.CheckAllowed(t + 60000, &retry));
+        assert(retry == 0);
+        assert(!lim.RecordFailure(t + 60000, &retry, &rem));
+        assert(rem == 4);
+        lim.RecordSuccess();
+        assert(lim.failed_attempts() == 0);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -773,6 +942,7 @@ int main() {
     TestMdnsParserAndNsecBuilder();
     TestImuGesturesAndForeheadTilt();
     TestSfxSynthAndGamesEngine();
-    std::printf("ALL ROBI v3.2 SYNC, IMU, SFX & GAMES UNIT TESTS PASSED!\n");
+    TestParentPinAuthAndSessions();
+    std::printf("ALL ROBI v3.2 SYNC, IMU, SFX, GAMES & AUTH UNIT TESTS PASSED!\n");
     return 0;
 }

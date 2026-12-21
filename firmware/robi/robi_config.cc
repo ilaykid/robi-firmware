@@ -1,4 +1,5 @@
 #include "robi_config.h"
+#include "robi_auth.h"
 #include "robi_utf8.h"
 
 #include <cJSON.h>
@@ -7,6 +8,7 @@
 #include <esp_flash.h>
 #include <esp_log.h>
 #include <esp_netif.h>
+#include <esp_random.h>
 #include <esp_timer.h>
 #include <esp_wifi.h>
 #include <nvs.h>
@@ -42,6 +44,8 @@ constexpr const char* kNvsKeyJson = "json";
 constexpr const char* kNvsKeyFlashSig = "flash_sig";
 constexpr const char* kNvsKeyGoodBssid = "good_bssid";
 constexpr const char* kNvsKeyGoodSsid = "good_ssid";
+constexpr const char* kNvsKeyPinSalt = "pin_salt";
+constexpr const char* kNvsKeyPinHash = "pin_hash";
 constexpr const char* kNvsNsMem = "robi_mem";
 constexpr const char* kNvsKeyMemJson = "notes";
 constexpr const char* kNvsKeyScopedMemJson = "scoped_v2";
@@ -385,11 +389,14 @@ void RobiConfig::EnsureLoaded() {
             std::string raw(req, '\0');
             if (nvs_get_blob(h, kNvsKeyJson, raw.data(), &req) == ESP_OK) {
                 std::string ssid, pass, err;
-                ParseIntoLocked(raw, false, ssid, pass, err);
+                ParseIntoLocked(raw, false, false, ssid, pass, err);
             }
         }
         nvs_close(h);
     }
+
+    // 1b. Load salted parent PIN credential from dedicated NVS keys
+    LoadPinAuthFromNvsLocked();
 
     // 2. Check raw flash 0x010000 ("ROBICFG1") provisioned by WebSerial Wizard
     TryImportFlashSectorLocked();
@@ -420,10 +427,11 @@ void RobiConfig::EnsureLoaded() {
         active_scope_ = EffectiveScopeLocked();
     }
 
-    ESP_LOGI(TAG, "Loaded config: bot='%s', mode='%s', model='%s', voice='%s', lang='%s', theme='%s', kids=%u, key=%s",
+    ESP_LOGI(TAG, "Loaded config: bot='%s', mode='%s', model='%s', voice='%s', lang='%s', theme='%s', kids=%u, key=%s, pin=%s",
              data_.bot_name.c_str(), data_.persona_mode.c_str(), data_.preferred_model.c_str(), data_.voice.c_str(),
              data_.language.c_str(), data_.theme.c_str(), static_cast<unsigned>(data_.kids.size()),
-             data_.gemini_key.empty() ? "EMPTY" : "SET");
+             data_.gemini_key.empty() ? "EMPTY" : "SET",
+             (!data_.pin_salt.empty() && !data_.pin_hash.empty()) ? "SET" : "UNSET");
 }
 
 void RobiConfig::TryImportFlashSectorLocked() {
@@ -476,7 +484,8 @@ void RobiConfig::TryImportFlashSectorLocked() {
              static_cast<unsigned long>(flash_seq));
 
     std::string wifi_ssid, wifi_pass, err;
-    if (!ParseIntoLocked(raw, true, wifi_ssid, wifi_pass, err)) {
+    bool pin_updated = false;
+    if (!ParseIntoLocked(raw, true, /*allow_pin_import=*/true, wifi_ssid, wifi_pass, err, &pin_updated)) {
         ESP_LOGE(TAG, "Failed to parse ROBICFG1 JSON: %s", err.c_str());
         return;
     }
@@ -499,7 +508,8 @@ void RobiConfig::TryImportFlashSectorLocked() {
     }
 
     std::string clean_json = SerializeLocked(false);
-    if (SaveConfigToNvsLocked(clean_json)) {
+    bool pin_ok = !pin_updated || SavePinAuthToNvsLocked();
+    if (pin_ok && SaveConfigToNvsLocked(clean_json)) {
         if (nvs_open(kNvsNsCfg, NVS_READWRITE, &h) == ESP_OK) {
             nvs_set_u32(h, kNvsKeyFlashSig, sig);
             nvs_commit(h);
@@ -512,8 +522,10 @@ void RobiConfig::TryImportFlashSectorLocked() {
 }
 
 bool RobiConfig::ParseIntoLocked(const std::string& json_str, bool keep_existing_key_if_sentinel,
-                                 std::string& wifi_ssid_out, std::string& wifi_pass_out,
-                                 std::string& err_out) {
+                                 bool allow_pin_import, std::string& wifi_ssid_out,
+                                 std::string& wifi_pass_out, std::string& err_out,
+                                 bool* pin_updated_out) {
+    if (pin_updated_out != nullptr) *pin_updated_out = false;
     cJSON* root = cJSON_ParseWithLength(json_str.data(), json_str.size());
     if (root == nullptr || !cJSON_IsObject(root)) {
         if (root) cJSON_Delete(root);
@@ -645,6 +657,28 @@ bool RobiConfig::ParseIntoLocked(const std::string& json_str, bool keep_existing
         }
     }
 
+    if (allow_pin_import && cJSON_HasObjectItem(root, "parent_pin")) {
+        std::string raw_pin = SafeGetStr(root, "parent_pin", "");
+        if (!raw_pin.empty()) {
+            if (robi::IsValidParentPin(raw_pin)) {
+                uint8_t salt_bytes[robi::kSaltBytes];
+                esp_fill_random(salt_bytes, sizeof(salt_bytes));
+                std::string salt_hex = robi::HexEncode(salt_bytes, sizeof(salt_bytes));
+                robi::SecureZero(salt_bytes, sizeof(salt_bytes));
+                std::string hash_hex;
+                if (robi::HashParentPinHex(raw_pin, salt_hex, hash_hex)) {
+                    next.pin_salt = std::move(salt_hex);
+                    next.pin_hash = std::move(hash_hex);
+                    if (pin_updated_out != nullptr) *pin_updated_out = true;
+                    ESP_LOGI(TAG, "Provisioned parent portal PIN hash from WebSerial config");
+                }
+            } else {
+                ESP_LOGW(TAG, "Ignoring invalid parent_pin in WebSerial config (length must be 4..32)");
+            }
+            robi::SecureZero(raw_pin.data(), raw_pin.size());
+        }
+    }
+
     cJSON_Delete(root);
     data_ = std::move(next);
     return true;
@@ -655,6 +689,7 @@ std::string RobiConfig::SerializeLocked(bool mask_api_key) const {
     cJSON_AddStringToObject(root, "bot_name", data_.bot_name.c_str());
     if (mask_api_key) {
         cJSON_AddBoolToObject(root, "has_key", !data_.gemini_key.empty());
+        cJSON_AddBoolToObject(root, "has_pin", !data_.pin_salt.empty() && !data_.pin_hash.empty());
         std::string hint;
         if (data_.gemini_key.size() >= 10) {
             hint = data_.gemini_key.substr(0, 4) + "..." +
@@ -756,6 +791,99 @@ bool RobiConfig::SaveConfigToNvsLocked(const std::string& serialized) {
     return err == ESP_OK;
 }
 
+void RobiConfig::LoadPinAuthFromNvsLocked() {
+    nvs_handle_t h = 0;
+    if (nvs_open(kNvsNsCfg, NVS_READONLY, &h) != ESP_OK) return;
+    char salt_buf[robi::kSaltHexLen + 4] = {};
+    char hash_buf[robi::kHashHexLen + 4] = {};
+    size_t slen = sizeof(salt_buf);
+    size_t hlen = sizeof(hash_buf);
+    if (nvs_get_str(h, kNvsKeyPinSalt, salt_buf, &slen) == ESP_OK &&
+        nvs_get_str(h, kNvsKeyPinHash, hash_buf, &hlen) == ESP_OK &&
+        std::strlen(salt_buf) == robi::kSaltHexLen &&
+        std::strlen(hash_buf) == robi::kHashHexLen) {
+        data_.pin_salt.assign(salt_buf, robi::kSaltHexLen);
+        data_.pin_hash.assign(hash_buf, robi::kHashHexLen);
+    }
+    robi::SecureZero(salt_buf, sizeof(salt_buf));
+    robi::SecureZero(hash_buf, sizeof(hash_buf));
+    nvs_close(h);
+}
+
+bool RobiConfig::SavePinAuthToNvsLocked() const {
+    if (data_.pin_salt.size() != robi::kSaltHexLen || data_.pin_hash.size() != robi::kHashHexLen) {
+        return false;
+    }
+    nvs_handle_t h = 0;
+    esp_err_t err = nvs_open(kNvsNsCfg, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "nvs_open(%s) failed saving pin auth: %s", kNvsNsCfg, esp_err_to_name(err));
+        return false;
+    }
+    err = nvs_set_str(h, kNvsKeyPinSalt, data_.pin_salt.c_str());
+    if (err == ESP_OK) {
+        err = nvs_set_str(h, kNvsKeyPinHash, data_.pin_hash.c_str());
+    }
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "SavePinAuthToNvs failed: %s", esp_err_to_name(err));
+    }
+    nvs_close(h);
+    return err == ESP_OK;
+}
+
+bool RobiConfig::HasParentPin() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return data_.pin_salt.size() == robi::kSaltHexLen && data_.pin_hash.size() == robi::kHashHexLen;
+}
+
+bool RobiConfig::VerifyParentPin(const std::string& pin) const {
+    std::string salt;
+    std::string hash;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        salt = data_.pin_salt;
+        hash = data_.pin_hash;
+    }
+    bool ok = robi::VerifyParentPinHex(pin, salt, hash);
+    if (!salt.empty()) robi::SecureZero(salt.data(), salt.size());
+    if (!hash.empty()) robi::SecureZero(hash.data(), hash.size());
+    return ok;
+}
+
+bool RobiConfig::SetParentPin(const std::string& new_pin, std::string& err_out) {
+    if (!robi::IsValidParentPin(new_pin)) {
+        err_out = "PIN must be 4-32 printable characters";
+        return false;
+    }
+    uint8_t salt_bytes[robi::kSaltBytes];
+    esp_fill_random(salt_bytes, sizeof(salt_bytes));
+    std::string salt_hex = robi::HexEncode(salt_bytes, sizeof(salt_bytes));
+    robi::SecureZero(salt_bytes, sizeof(salt_bytes));
+
+    std::string hash_hex;
+    if (!robi::HashParentPinHex(new_pin, salt_hex, hash_hex)) {
+        err_out = "Failed to hash PIN";
+        return false;
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::string prev_salt = data_.pin_salt;
+    std::string prev_hash = data_.pin_hash;
+    data_.pin_salt = std::move(salt_hex);
+    data_.pin_hash = std::move(hash_hex);
+    if (!SavePinAuthToNvsLocked()) {
+        data_.pin_salt = std::move(prev_salt);
+        data_.pin_hash = std::move(prev_hash);
+        err_out = "Failed to write PIN to NVS";
+        return false;
+    }
+    ESP_LOGI(TAG, "Updated parent portal PIN hash in NVS");
+    return true;
+}
+
 RobiConfigData RobiConfig::Get() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return data_;
@@ -778,7 +906,9 @@ bool RobiConfig::UpdateFromJson(const std::string& json_str, bool from_flash_sec
         std::lock_guard<std::mutex> lock(mutex_);
         RobiConfigData before = data_;
         std::string wifi_ssid, wifi_pass;
-        if (!ParseIntoLocked(json_str, !from_flash_sector, wifi_ssid, wifi_pass, err_out)) {
+        bool pin_updated = false;
+        if (!ParseIntoLocked(json_str, !from_flash_sector, /*allow_pin_import=*/from_flash_sector,
+                             wifi_ssid, wifi_pass, err_out, &pin_updated)) {
             return false;
         }
         if (session_params_changed_out != nullptr) {
@@ -786,6 +916,11 @@ bool RobiConfig::UpdateFromJson(const std::string& json_str, bool from_flash_sec
         }
         if (!wifi_ssid.empty()) {
             SsidManager::GetInstance().AddSsid(wifi_ssid, wifi_pass);
+        }
+        if (pin_updated && !SavePinAuthToNvsLocked()) {
+            data_ = before;
+            err_out = "Failed to write PIN to NVS";
+            return false;
         }
         std::string clean = SerializeLocked(false);
         if (!SaveConfigToNvsLocked(clean)) {
