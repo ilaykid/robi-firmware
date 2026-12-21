@@ -1,4 +1,5 @@
 #include "robi_config.h"
+#include "robi_portal_security.h"
 #include "robi_utf8.h"
 
 #include <cJSON.h>
@@ -1239,7 +1240,7 @@ RobiModelUsage& RobiConfig::FindOrCreateModelUsageLocked(const std::string& mode
 }
 
 void RobiConfig::SyncUsageDay(const std::string& client_day_iso) {
-    if (client_day_iso.size() != 10 || client_day_iso[4] != '-' || client_day_iso[7] != '-') {
+    if (!robi::IsValidIsoDateYyyyMmDd(client_day_iso)) {
         return;
     }
     std::lock_guard<std::mutex> lock(mutex_);

@@ -3,6 +3,8 @@
 #include "../firmware/robi/robi_games.h"
 #include "../firmware/robi/robi_imu.h"
 #include "../firmware/robi/robi_mdns.h"
+#include "../firmware/robi/robi_portal_html.h"
+#include "../firmware/robi/robi_portal_security.h"
 #include "../firmware/robi/robi_sfx.h"
 #include "../firmware/robi/robi_utf8.h"
 
@@ -758,6 +760,106 @@ void TestDacCursorMultiTurnEmotionsAndOddWrap() {
     for (size_t i = 0; i < 777; ++i) assert(verify_buf[3000 + i] == static_cast<int16_t>(20000 + i));
 }
 
+void TestPortalHostOriginCsrfAndIsoDate() {
+    const std::string_view dev_ip = "192.168.1.42";
+    const std::string_view ap_ip = "192.168.4.1";
+
+    // Allowed Host headers
+    assert(robi::IsAllowedPortalHost("robi.local", dev_ip));
+    assert(robi::IsAllowedPortalHost("ROBI.LOCAL", dev_ip));
+    assert(robi::IsAllowedPortalHost("RoBi.LoCaL:80", dev_ip));
+    assert(robi::IsAllowedPortalHost("robi.local:80", dev_ip));
+    assert(robi::IsAllowedPortalHost("robi", dev_ip));
+    assert(robi::IsAllowedPortalHost("ROBI:80", dev_ip));
+    assert(robi::IsAllowedPortalHost("192.168.1.42", dev_ip));
+    assert(robi::IsAllowedPortalHost("192.168.1.42:80", dev_ip));
+    assert(robi::IsAllowedPortalHost("192.168.4.1", dev_ip, ap_ip));
+    assert(robi::IsAllowedPortalHost("192.168.4.1:80", dev_ip, ap_ip));
+
+    // Disallowed Host headers (DNS rebinding, spoofed suffixes, wrong IPs/ports)
+    assert(!robi::IsAllowedPortalHost("", dev_ip));
+    assert(!robi::IsAllowedPortalHost("robi.attacker.example", dev_ip));
+    assert(!robi::IsAllowedPortalHost("robi.local.attacker.example", dev_ip));
+    assert(!robi::IsAllowedPortalHost("172.1.2.3", dev_ip));
+    assert(!robi::IsAllowedPortalHost("192.168.1.43", dev_ip));
+    assert(!robi::IsAllowedPortalHost("10.0.0.1", dev_ip));
+    assert(!robi::IsAllowedPortalHost("robi.local:8080", dev_ip));
+    assert(!robi::IsAllowedPortalHost("robi.local:443", dev_ip));
+    assert(!robi::IsAllowedPortalHost("robi.local:", dev_ip));
+    assert(!robi::IsAllowedPortalHost(":80", dev_ip));
+    assert(!robi::IsAllowedPortalHost("robi.local.", dev_ip));
+    assert(!robi::IsAllowedPortalHost(" robi.local", dev_ip));
+    assert(!robi::IsAllowedPortalHost("0.0.0.0", "0.0.0.0"));
+    assert(!robi::IsAllowedPortalHost("", ""));
+
+    // Allowed Origin headers
+    assert(robi::IsAllowedPortalOrigin("http://robi.local", dev_ip));
+    assert(robi::IsAllowedPortalOrigin("http://ROBI.LOCAL", dev_ip));
+    assert(robi::IsAllowedPortalOrigin("HTTP://robi.local:80", dev_ip));
+    assert(robi::IsAllowedPortalOrigin("http://robi", dev_ip));
+    assert(robi::IsAllowedPortalOrigin("http://robi:80", dev_ip));
+    assert(robi::IsAllowedPortalOrigin("http://192.168.1.42", dev_ip));
+    assert(robi::IsAllowedPortalOrigin("http://192.168.1.42:80", dev_ip));
+    assert(robi::IsAllowedPortalOrigin("http://192.168.4.1", dev_ip, ap_ip));
+    assert(robi::IsAllowedPortalOrigin("http://192.168.4.1:80", dev_ip, ap_ip));
+
+    // Disallowed Origin headers
+    assert(!robi::IsAllowedPortalOrigin("", dev_ip));
+    assert(!robi::IsAllowedPortalOrigin("null", dev_ip));
+    assert(!robi::IsAllowedPortalOrigin("http://robi.attacker.example", dev_ip));
+    assert(!robi::IsAllowedPortalOrigin("http://robi.local.attacker.example", dev_ip));
+    assert(!robi::IsAllowedPortalOrigin("http://172.1.2.3", dev_ip));
+    assert(!robi::IsAllowedPortalOrigin("http://192.168.1.42.attacker.example", dev_ip));
+    assert(!robi::IsAllowedPortalOrigin("http://192.168.1.99", dev_ip));
+    assert(!robi::IsAllowedPortalOrigin("https://robi.local", dev_ip));
+    assert(!robi::IsAllowedPortalOrigin("http://robi.local:8080", dev_ip));
+    assert(!robi::IsAllowedPortalOrigin("http://robi.local/", dev_ip));
+    assert(!robi::IsAllowedPortalOrigin("http://user@robi.local", dev_ip));
+
+    // CSRF token hex formatting & constant-time comparison
+    const uint8_t sample_bytes[16] = {
+        0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
+        0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54, 0x32, 0x10,
+    };
+    std::string tok = robi::FormatCsrfTokenHex(sample_bytes, sizeof(sample_bytes));
+    assert(tok == "0123456789abcdeffedcba9876543210");
+    assert(robi::ConstantTimeEquals(tok, "0123456789abcdeffedcba9876543210"));
+    assert(!robi::ConstantTimeEquals(tok, "0123456789abcdeffedcba9876543211"));
+    assert(!robi::ConstantTimeEquals(tok, "1"));
+    assert(!robi::ConstantTimeEquals("", ""));
+
+    // Portal HTML placeholder injection & absence of legacy static token / GET day sync
+    std::string_view html(robi::kPortalHtml, sizeof(robi::kPortalHtml) - 1);
+    std::string_view prefix, suffix;
+    assert(robi::SplitPortalHtmlAtToken(html, robi::kPortalCsrfPlaceholder, prefix, suffix));
+    assert(suffix.find(robi::kPortalCsrfPlaceholder) == std::string_view::npos);
+    std::string rendered = robi::RenderPortalHtmlWithCsrfToken(html, tok);
+    assert(rendered.find(tok) != std::string::npos);
+    assert(rendered.find(robi::kPortalCsrfPlaceholder) == std::string::npos);
+    assert(rendered.find("'X-Robi-Token':'1'") == std::string::npos);
+    assert(rendered.find("/api/status?day=") == std::string::npos);
+    assert(rendered.find("sync_usage_day") != std::string::npos);
+
+    // Strict ASCII YYYY-MM-DD validation for SyncUsageDay
+    assert(robi::IsValidIsoDateYyyyMmDd("2026-12-21"));
+    assert(robi::IsValidIsoDateYyyyMmDd("2024-02-29"));
+    assert(robi::IsValidIsoDateYyyyMmDd("2000-02-29"));
+    assert(robi::IsValidIsoDateYyyyMmDd("1970-01-01"));
+    assert(!robi::IsValidIsoDateYyyyMmDd("2026-02-29"));
+    assert(!robi::IsValidIsoDateYyyyMmDd("1900-02-29"));
+    assert(!robi::IsValidIsoDateYyyyMmDd("2026-00-10"));
+    assert(!robi::IsValidIsoDateYyyyMmDd("2026-13-01"));
+    assert(!robi::IsValidIsoDateYyyyMmDd("2026-04-31"));
+    assert(!robi::IsValidIsoDateYyyyMmDd("2026-12-00"));
+    assert(!robi::IsValidIsoDateYyyyMmDd("abcd-ef-gh"));
+    assert(!robi::IsValidIsoDateYyyyMmDd("2026/12/21"));
+    assert(!robi::IsValidIsoDateYyyyMmDd("2026-1-01"));
+    assert(!robi::IsValidIsoDateYyyyMmDd("2026-12-210"));
+    assert(!robi::IsValidIsoDateYyyyMmDd("2026-12-2a"));
+    assert(!robi::IsValidIsoDateYyyyMmDd("today"));
+    assert(!robi::IsValidIsoDateYyyyMmDd(""));
+}
+
 }  // namespace
 
 int main() {
@@ -773,6 +875,7 @@ int main() {
     TestMdnsParserAndNsecBuilder();
     TestImuGesturesAndForeheadTilt();
     TestSfxSynthAndGamesEngine();
-    std::printf("ALL ROBI v3.2 SYNC, IMU, SFX & GAMES UNIT TESTS PASSED!\n");
+    TestPortalHostOriginCsrfAndIsoDate();
+    std::printf("ALL ROBI v3.2 SYNC, IMU, SFX, GAMES & PORTAL SECURITY UNIT TESTS PASSED!\n");
     return 0;
 }
