@@ -4,6 +4,7 @@
 #include "robi_imu.h"
 #include "robi_mdns.h"
 #include "robi_portal_html.h"
+#include "robi_portal_security.h"
 #include "robi_sfx.h"
 #include "robi_utf8.h"
 
@@ -18,6 +19,8 @@
 #include <cJSON.h>
 #include <esp_heap_caps.h>
 #include <esp_log.h>
+#include <esp_netif.h>
+#include <esp_random.h>
 #include <esp_timer.h>
 #include <esp_wifi.h>
 #include <netinet/in.h>
@@ -34,17 +37,72 @@
 
 namespace {
 
+std::string GetSoftApIpAddress() {
+    esp_netif_t* ap_netif = esp_netif_get_handle_from_ifkey("WIFI_AP_DEF");
+    if (ap_netif == nullptr) {
+        return {};
+    }
+    esp_netif_ip_info_t ip_info = {};
+    if (esp_netif_get_ip_info(ap_netif, &ip_info) != ESP_OK || ip_info.ip.addr == 0) {
+        return {};
+    }
+    char buf[INET_ADDRSTRLEN] = {};
+    if (inet_ntop(AF_INET, &ip_info.ip.addr, buf, sizeof(buf)) == nullptr) {
+        return {};
+    }
+    return std::string(buf);
+}
+
+bool VerifyHostHeader(httpd_req_t* req) {
+    char host[128] = {};
+    if (httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK) {
+        httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Invalid Host header");
+        return false;
+    }
+    std::string device_ip = WifiManager::GetInstance().GetIpAddress();
+    std::string ap_ip = GetSoftApIpAddress();
+    if (!robi::IsAllowedPortalHost(host, device_ip, ap_ip)) {
+        httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Host not allowed");
+        return false;
+    }
+    return true;
+}
+
 esp_err_t HandleIndexGet(httpd_req_t* req) {
+    if (!VerifyHostHeader(req)) {
+        return ESP_FAIL;
+    }
     httpd_resp_set_type(req, "text/html; charset=utf-8");
-    return httpd_resp_send(req, robi::kPortalHtml, sizeof(robi::kPortalHtml) - 1);
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+
+    std::string_view html(robi::kPortalHtml, sizeof(robi::kPortalHtml) - 1);
+    std::string_view prefix;
+    std::string_view suffix;
+    if (!robi::SplitPortalHtmlAtToken(html, robi::kPortalCsrfPlaceholder, prefix, suffix)) {
+        return httpd_resp_send(req, html.data(), html.size());
+    }
+
+    std::string token = RobiHttpPortal::GetInstance().GetCsrfToken();
+    if (httpd_resp_send_chunk(req, prefix.data(), prefix.size()) != ESP_OK ||
+        httpd_resp_send_chunk(req, token.data(), token.size()) != ESP_OK ||
+        httpd_resp_send_chunk(req, suffix.data(), suffix.size()) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    return httpd_resp_send_chunk(req, nullptr, 0);
 }
 
 esp_err_t HandleFaviconGet(httpd_req_t* req) {
+    if (!VerifyHostHeader(req)) {
+        return ESP_FAIL;
+    }
     httpd_resp_set_status(req, "204 No Content");
     return httpd_resp_send(req, nullptr, 0);
 }
 
 esp_err_t HandleConfigGet(httpd_req_t* req) {
+    if (!VerifyHostHeader(req)) {
+        return ESP_FAIL;
+    }
     std::string json = RobiConfig::GetInstance().ExportJson(/*mask_api_key=*/true);
     httpd_resp_set_type(req, "application/json; charset=utf-8");
     return httpd_resp_send(req, json.data(), json.size());
@@ -65,29 +123,40 @@ esp_err_t ReadBody(httpd_req_t* req, std::string& out, size_t max_len) {
 }
 
 bool VerifyCsrfHeader(httpd_req_t* req) {
-    char tok[16] = {};
+    std::string expected_token = RobiHttpPortal::GetInstance().GetCsrfToken();
+    char tok[64] = {};
     if (httpd_req_get_hdr_value_str(req, "X-Robi-Token", tok, sizeof(tok)) != ESP_OK ||
-        std::strcmp(tok, "1") != 0) {
+        !robi::ConstantTimeEquals(tok, expected_token)) {
         httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Missing CSRF token");
         return false;
     }
-    char origin[128] = {};
-    if (httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof(origin)) == ESP_OK && origin[0] != '\0') {
-        bool allowed = (std::strncmp(origin, "http://robi.local", 17) == 0) ||
-                       (std::strncmp(origin, "http://robi", 11) == 0) ||
-                       (std::strncmp(origin, "http://192.168.", 15) == 0) ||
-                       (std::strncmp(origin, "http://10.", 10) == 0) ||
-                       (std::strncmp(origin, "http://172.", 11) == 0);
-        if (!allowed) {
-            httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Origin not allowed");
+
+    size_t origin_len = httpd_req_get_hdr_value_len(req, "Origin");
+    if (origin_len == 0) {
+        if (req->method != HTTP_GET && req->method != HTTP_HEAD) {
+            httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Missing Origin header");
             return false;
         }
+        return true;
+    }
+
+    char origin[128] = {};
+    if (httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof(origin)) != ESP_OK) {
+        httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Origin not allowed");
+        return false;
+    }
+
+    std::string device_ip = WifiManager::GetInstance().GetIpAddress();
+    std::string ap_ip = GetSoftApIpAddress();
+    if (!robi::IsAllowedPortalOrigin(origin, device_ip, ap_ip)) {
+        httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Origin not allowed");
+        return false;
     }
     return true;
 }
 
 esp_err_t HandleConfigPost(httpd_req_t* req) {
-    if (!VerifyCsrfHeader(req)) {
+    if (!VerifyHostHeader(req) || !VerifyCsrfHeader(req)) {
         return ESP_FAIL;
     }
     std::string body;
@@ -133,13 +202,12 @@ esp_err_t HandleConfigPost(httpd_req_t* req) {
 }
 
 esp_err_t HandleStatusGet(httpd_req_t* req) {
+    if (!VerifyHostHeader(req)) {
+        return ESP_FAIL;
+    }
     bool include_ui = false;
     char query_buf[64] = {};
     if (httpd_req_get_url_query_str(req, query_buf, sizeof(query_buf)) == ESP_OK) {
-        char day_buf[16] = {};
-        if (httpd_query_key_value(query_buf, "day", day_buf, sizeof(day_buf)) == ESP_OK) {
-            RobiConfig::GetInstance().SyncUsageDay(day_buf);
-        }
         char ui_buf[8] = {};
         if (httpd_query_key_value(query_buf, "ui", ui_buf, sizeof(ui_buf)) == ESP_OK &&
             ui_buf[0] == '1') {
@@ -311,7 +379,7 @@ esp_err_t HandleStatusGet(httpd_req_t* req) {
 }
 
 esp_err_t HandleMemoryClearPost(httpd_req_t* req) {
-    if (!VerifyCsrfHeader(req)) {
+    if (!VerifyHostHeader(req) || !VerifyCsrfHeader(req)) {
         return ESP_FAIL;
     }
     RobiConfig::GetInstance().ClearMemoryNotes();
@@ -321,7 +389,7 @@ esp_err_t HandleMemoryClearPost(httpd_req_t* req) {
 }
 
 esp_err_t HandleControlPost(httpd_req_t* req) {
-    if (!VerifyCsrfHeader(req)) {
+    if (!VerifyHostHeader(req) || !VerifyCsrfHeader(req)) {
         return ESP_FAIL;
     }
     std::string body;
@@ -467,6 +535,10 @@ esp_err_t HandleControlPost(httpd_req_t* req) {
         RobiConfig::GetInstance().ResetDailyUsage();
         GeminiLiveProtocol::ResetModelCooldowns();
     }
+    const cJSON* sync_day = cJSON_GetObjectItemCaseSensitive(root, "sync_usage_day");
+    if (cJSON_IsString(sync_day) && sync_day->valuestring != nullptr) {
+        RobiConfig::GetInstance().SyncUsageDay(sync_day->valuestring);
+    }
     cJSON_Delete(root);
 
     httpd_resp_set_type(req, "application/json; charset=utf-8");
@@ -529,7 +601,7 @@ const char* GetJsonStr2(const cJSON* obj, const char* k1, const char* k2) {
 }
 
 esp_err_t HandleVoicesGet(httpd_req_t* req) {
-    if (!VerifyCsrfHeader(req)) {
+    if (!VerifyHostHeader(req) || !VerifyCsrfHeader(req)) {
         return ESP_FAIL;
     }
     auto cfg = RobiConfig::GetInstance().Get();
@@ -674,10 +746,20 @@ RobiHttpPortal& RobiHttpPortal::GetInstance() {
     return instance;
 }
 
+std::string RobiHttpPortal::GetCsrfToken() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return csrf_token_;
+}
+
 void RobiHttpPortal::Start() {
     std::lock_guard<std::mutex> lock(mutex_);
     if (server_ != nullptr) {
         return;
+    }
+    if (csrf_token_.empty()) {
+        uint8_t raw[16] = {};
+        esp_fill_random(raw, sizeof(raw));
+        csrf_token_ = robi::FormatCsrfTokenHex(raw, sizeof(raw));
     }
 
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();

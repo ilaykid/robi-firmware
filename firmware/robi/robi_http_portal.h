@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <mutex>
+#include <string>
 
 class RobiHttpPortal {
 public:
@@ -14,13 +15,15 @@ public:
 
     void Start();
     void Stop();
+    std::string GetCsrfToken() const;
 
 private:
     RobiHttpPortal() = default;
     void MdnsResponderLoop();
 
-    std::mutex mutex_;
+    mutable std::mutex mutex_;
     httpd_handle_t server_ = nullptr;
+    std::string csrf_token_;
     TaskHandle_t mdns_task_ = nullptr;
     StackType_t* mdns_stack_ = nullptr;
     StaticTask_t* mdns_tcb_ = nullptr;
