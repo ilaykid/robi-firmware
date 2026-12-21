@@ -100,6 +100,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
       pages: write
       id-token: write
     environment:
@@ -120,6 +121,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           mkdir -p _site/firmware
           cp -r docs/* _site/
           if [[ "${{ needs.build.result }}" == "success" ]]; then
@@ -129,10 +131,57 @@ jobs:
             cp "artifacts/heyrobi-firmware-hiesp/robi-app-hiesp_${ROBI_VERSION}.bin" _site/firmware/robi-app-hiesp.bin
             (cd _site/firmware && sha256sum *.bin > SHA256SUMS.txt)
           else
-            echo "Reusing live pre-built firmware binaries from GitHub Pages..."
-            PAGES_BASE="https://ilaykid.github.io/robi-firmware/firmware"
-            for f in robi-full-heyrobby.bin robi-full-hiesp.bin robi-app-heyrobby.bin robi-app-hiesp.bin; do
-              curl -fsSL --retry 3 "${PAGES_BASE}/${f}" -o "_site/firmware/${f}"
+            echo "Fetching pre-built firmware from the latest successful main workflow artifacts..."
+            FOUND_RUN_ID=""
+            RUN_IDS="$(gh run list --workflow build.yml --branch main --status success --limit 30 --json databaseId --jq '.[].databaseId')"
+            for run_id in $RUN_IDS; do
+              rm -rf artifacts
+              mkdir -p artifacts
+              if gh run download "$run_id" \
+                -n heyrobi-firmware-heyrobby \
+                -n heyrobi-firmware-hiesp \
+                -D artifacts \
+                && [[ -d artifacts/heyrobi-firmware-heyrobby && -d artifacts/heyrobi-firmware-hiesp ]]; then
+                FOUND_RUN_ID="$run_id"
+                break
+              fi
+              echo "Run ${run_id} does not contain both unexpired firmware artifacts; checking older runs..."
+            done
+            if [[ -z "$FOUND_RUN_ID" ]]; then
+              echo "::error::No successful main workflow run with unexpired firmware artifacts (heyrobi-firmware-heyrobby and heyrobi-firmware-hiesp) was found. Trigger a manual workflow_dispatch run on main to rebuild firmware artifacts." >&2
+              exit 1
+            fi
+            echo "Downloaded firmware artifacts from verified workflow run ${FOUND_RUN_ID}."
+            for wake in heyrobby hiesp; do
+              art_dir="artifacts/heyrobi-firmware-${wake}"
+              sums_file="${art_dir}/SHA256SUMS-${wake}.txt"
+              if [[ ! -s "$sums_file" ]]; then
+                echo "::error::Missing or empty checksum file: ${sums_file}" >&2
+                exit 1
+              fi
+              if [[ ! -f "${art_dir}/robi-full-${wake}.bin" ]]; then
+                echo "::error::Missing expected binary: ${art_dir}/robi-full-${wake}.bin" >&2
+                exit 1
+              fi
+              app_bins=("${art_dir}"/robi-app-"${wake}"_*.bin)
+              if [[ ${#app_bins[@]} -ne 1 || ! -f "${app_bins[0]}" ]]; then
+                echo "::error::Expected exactly one robi-app-${wake}_*.bin in ${art_dir}" >&2
+                exit 1
+              fi
+              app_bin="$(basename "${app_bins[0]}")"
+              (
+                cd "$art_dir"
+                normalized_sums="$(sed -E 's|^([0-9a-fA-F]{64}[[:space:]]+\*?)(.*/)?([^/]+)$|\1\3|' "SHA256SUMS-${wake}.txt")"
+                for expected_file in "robi-full-${wake}.bin" "$app_bin"; do
+                  if ! awk -v target="$expected_file" '$1 ~ /^[0-9a-fA-F]{64}$/ { f = $2; sub(/^\*/, "", f); if (f == target) found = 1 } END { exit(found ? 0 : 1) }' <<< "$normalized_sums"; then
+                    echo "::error::Checksum manifest SHA256SUMS-${wake}.txt does not list ${expected_file}" >&2
+                    exit 1
+                  fi
+                done
+                sha256sum -c --strict - <<< "$normalized_sums"
+              )
+              cp "${art_dir}/robi-full-${wake}.bin" "_site/firmware/robi-full-${wake}.bin"
+              cp "${art_dir}/${app_bin}" "_site/firmware/robi-app-${wake}.bin"
             done
             (cd _site/firmware && sha256sum *.bin > SHA256SUMS.txt)
           fi
