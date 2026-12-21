@@ -406,18 +406,40 @@ function renderSavedWifi(st){
   const w=document.getElementById('wifiListWrap');
   if(!w)return;
   const arr=st.saved_ssids||[];
-  if(!arr.length){w.innerHTML='';return;}
-  w.innerHTML=arr.map(s=>{
+  w.textContent='';
+  if(!arr.length)return;
+  arr.forEach(s=>{
     const cur=(st.ssid===s);
-    const jsS=JSON.stringify(s).replace(/"/g,'&quot;');
-    return `<div style="display:flex;justify-content:space-between;align-items:center;background:#091022;border:1px solid ${cur?'#10b981':'#223357'};border-radius:10px;padding:7px 11px;margin-bottom:6px;gap:8px;flex-wrap:wrap">
-      <span dir="ltr" style="font-weight:600;color:${cur?'#34d399':'#e2e8f0'}">${cur?'🟢 ':'📶 '}${esc(s)}${cur?' (מחובר כעת)':''}</span>
-      <div style="display:flex;gap:6px">
-        ${cur?'':`<button type="button" class="btn-sec" style="padding:4px 10px;font-size:.78rem" onclick="connectWifi(${jsS})">התחבר עכשיו</button>`}
-        ${arr.length>1?`<button type="button" class="btn-danger" style="padding:4px 9px;font-size:.76rem" onclick="removeWifi(${jsS})">הסר</button>`:''}
-      </div>
-    </div>`;
-  }).join('');
+    const row=document.createElement('div');
+    row.style.cssText=`display:flex;justify-content:space-between;align-items:center;background:#091022;border:1px solid ${cur?'#10b981':'#223357'};border-radius:10px;padding:7px 11px;margin-bottom:6px;gap:8px;flex-wrap:wrap`;
+    const lbl=document.createElement('span');
+    lbl.dir='ltr';
+    lbl.style.cssText=`font-weight:600;color:${cur?'#34d399':'#e2e8f0'}`;
+    lbl.textContent=`${cur?'🟢 ':'📶 '}${s||''}${cur?' (מחובר כעת)':''}`;
+    const acts=document.createElement('div');
+    acts.style.cssText='display:flex;gap:6px';
+    if(!cur){
+      const cBtn=document.createElement('button');
+      cBtn.type='button';
+      cBtn.className='btn-sec';
+      cBtn.style.cssText='padding:4px 10px;font-size:.78rem';
+      cBtn.textContent='התחבר עכשיו';
+      cBtn.addEventListener('click',()=>connectWifi(s));
+      acts.appendChild(cBtn);
+    }
+    if(arr.length>1){
+      const rBtn=document.createElement('button');
+      rBtn.type='button';
+      rBtn.className='btn-danger';
+      rBtn.style.cssText='padding:4px 9px;font-size:.76rem';
+      rBtn.textContent='הסר';
+      rBtn.addEventListener('click',()=>removeWifi(s));
+      acts.appendChild(rBtn);
+    }
+    row.appendChild(lbl);
+    row.appendChild(acts);
+    w.appendChild(row);
+  });
 }
 
 async function addWifiOnly(connectNow){
@@ -553,20 +575,51 @@ let vlNextToken='',vlItems=[];
 function renderVlResults(){
   const cur=(document.getElementById('voiceIdInput').value||document.getElementById('voice').value||'').trim();
   const box=document.getElementById('vlResults');
-  if(!vlItems.length){box.innerHTML='';return;}
-  box.innerHTML=vlItems.map(v=>{
+  box.textContent='';
+  if(!vlItems.length)return;
+  vlItems.forEach(v=>{
     const meta=[v.lang,v.accent,v.gender,v.pitch].filter(Boolean).join(' • ');
-    const cls=v.id===cur?'vl-item sel':'vl-item';
-    const badge=v.studio?'<span style="font-size:.72rem;background:#0f213d;color:#67e8f9;border:1px solid #0284c7;border-radius:99px;padding:1px 7px">⭐ אולפן</span>':'';
-    return `<button type="button" class="${cls}" data-vid="${esc(v.id)}" onclick="syncVoiceControls('${esc(v.id)}')">
-      <div style="display:flex;justify-content:space-between;gap:8px;align-items:center">
-        <span style="display:flex;gap:6px;align-items:center"><strong dir="ltr">${esc(v.name||v.id)}</strong>${badge}</span>
-        <span dir="ltr" style="font-size:.75rem;color:var(--cyan)">${esc(v.id)}</span>
-      </div>
-      ${meta?`<div style="font-size:.76rem;color:#cbd5e1;margin-top:2px" dir="ltr">${esc(meta)}</div>`:''}
-      ${v.desc?`<div style="font-size:.77rem;color:var(--muted);margin-top:2px">${esc(v.desc)}</div>`:''}
-    </button>`;
-  }).join('');
+    const btn=document.createElement('button');
+    btn.type='button';
+    btn.className=v.id===cur?'vl-item sel':'vl-item';
+    btn.dataset.vid=v.id||'';
+    btn.addEventListener('click',()=>syncVoiceControls(v.id));
+    const head=document.createElement('div');
+    head.style.cssText='display:flex;justify-content:space-between;gap:8px;align-items:center';
+    const left=document.createElement('span');
+    left.style.cssText='display:flex;gap:6px;align-items:center';
+    const nameEl=document.createElement('strong');
+    nameEl.dir='ltr';
+    nameEl.textContent=v.name||v.id||'';
+    left.appendChild(nameEl);
+    if(v.studio){
+      const badge=document.createElement('span');
+      badge.style.cssText='font-size:.72rem;background:#0f213d;color:#67e8f9;border:1px solid #0284c7;border-radius:99px;padding:1px 7px';
+      badge.textContent='⭐ אולפן';
+      left.appendChild(badge);
+    }
+    const idEl=document.createElement('span');
+    idEl.dir='ltr';
+    idEl.style.cssText='font-size:.75rem;color:var(--cyan)';
+    idEl.textContent=v.id||'';
+    head.appendChild(left);
+    head.appendChild(idEl);
+    btn.appendChild(head);
+    if(meta){
+      const metaEl=document.createElement('div');
+      metaEl.style.cssText='font-size:.76rem;color:#cbd5e1;margin-top:2px';
+      metaEl.dir='ltr';
+      metaEl.textContent=meta;
+      btn.appendChild(metaEl);
+    }
+    if(v.desc){
+      const descEl=document.createElement('div');
+      descEl.style.cssText='font-size:.77rem;color:var(--muted);margin-top:2px';
+      descEl.textContent=v.desc;
+      btn.appendChild(descEl);
+    }
+    box.appendChild(btn);
+  });
 }
 async function searchPortalVoices(append){
   const st=document.getElementById('vlStatus');
