@@ -9,6 +9,7 @@ inline constexpr const char kPortalHtml[] = R"ROBIHTML(<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robi-csrf" content="__ROBI_CSRF_TOKEN__">
 <title>HeyRobi — ממשק ניהול בית</title>
 <style>
 :root{--bg:#080d1a;--card:#11192e;--border:#1e2d4d;--cyan:#00e5ff;--txt:#f1f5f9;--muted:#94a3b8;--ok:#10b981;--err:#ef4444}
@@ -385,13 +386,17 @@ function addKid(){
 }
 function removeKid(i){state.kids.splice(i,1);renderKids();}
 
+const CSRF_TOKEN=(document.querySelector('meta[name="robi-csrf"]')?.getAttribute('content')||'');
 async function sendCtrl(body){
-  try{await fetch('/api/control',{method:'POST',headers:{'Content-Type':'application/json','X-Robi-Token':'1'},body:JSON.stringify(body)});}catch(e){}
+  try{
+    const r=await fetch('/api/control',{method:'POST',headers:{'Content-Type':'application/json','X-Robi-Token':CSRF_TOKEN},body:JSON.stringify(body)});
+    return r.ok;
+  }catch(e){return false;}
 }
 function testEmo(e){sendCtrl({emotion:e});}
 
 async function clearMem(){
-  await fetch('/api/memory/clear',{method:'POST',headers:{'X-Robi-Token':'1'}});
+  await fetch('/api/memory/clear',{method:'POST',headers:{'X-Robi-Token':CSRF_TOKEN}});
   document.getElementById('memList').innerHTML='<li>אין זיכרונות שמורים עדיין</li>';
   showToast('הזיכרונות נוקו');
 }
@@ -406,18 +411,40 @@ function renderSavedWifi(st){
   const w=document.getElementById('wifiListWrap');
   if(!w)return;
   const arr=st.saved_ssids||[];
-  if(!arr.length){w.innerHTML='';return;}
-  w.innerHTML=arr.map(s=>{
+  w.textContent='';
+  if(!arr.length)return;
+  arr.forEach(s=>{
     const cur=(st.ssid===s);
-    const jsS=JSON.stringify(s).replace(/"/g,'&quot;');
-    return `<div style="display:flex;justify-content:space-between;align-items:center;background:#091022;border:1px solid ${cur?'#10b981':'#223357'};border-radius:10px;padding:7px 11px;margin-bottom:6px;gap:8px;flex-wrap:wrap">
-      <span dir="ltr" style="font-weight:600;color:${cur?'#34d399':'#e2e8f0'}">${cur?'🟢 ':'📶 '}${esc(s)}${cur?' (מחובר כעת)':''}</span>
-      <div style="display:flex;gap:6px">
-        ${cur?'':`<button type="button" class="btn-sec" style="padding:4px 10px;font-size:.78rem" onclick="connectWifi(${jsS})">התחבר עכשיו</button>`}
-        ${arr.length>1?`<button type="button" class="btn-danger" style="padding:4px 9px;font-size:.76rem" onclick="removeWifi(${jsS})">הסר</button>`:''}
-      </div>
-    </div>`;
-  }).join('');
+    const row=document.createElement('div');
+    row.style.cssText=`display:flex;justify-content:space-between;align-items:center;background:#091022;border:1px solid ${cur?'#10b981':'#223357'};border-radius:10px;padding:7px 11px;margin-bottom:6px;gap:8px;flex-wrap:wrap`;
+    const lbl=document.createElement('span');
+    lbl.dir='ltr';
+    lbl.style.cssText=`font-weight:600;color:${cur?'#34d399':'#e2e8f0'}`;
+    lbl.textContent=`${cur?'🟢 ':'📶 '}${s||''}${cur?' (מחובר כעת)':''}`;
+    const acts=document.createElement('div');
+    acts.style.cssText='display:flex;gap:6px';
+    if(!cur){
+      const cBtn=document.createElement('button');
+      cBtn.type='button';
+      cBtn.className='btn-sec';
+      cBtn.style.cssText='padding:4px 10px;font-size:.78rem';
+      cBtn.textContent='התחבר עכשיו';
+      cBtn.addEventListener('click',()=>connectWifi(s));
+      acts.appendChild(cBtn);
+    }
+    if(arr.length>1){
+      const rBtn=document.createElement('button');
+      rBtn.type='button';
+      rBtn.className='btn-danger';
+      rBtn.style.cssText='padding:4px 9px;font-size:.76rem';
+      rBtn.textContent='הסר';
+      rBtn.addEventListener('click',()=>removeWifi(s));
+      acts.appendChild(rBtn);
+    }
+    row.appendChild(lbl);
+    row.appendChild(acts);
+    w.appendChild(row);
+  });
 }
 
 async function addWifiOnly(connectNow){
@@ -553,20 +580,51 @@ let vlNextToken='',vlItems=[];
 function renderVlResults(){
   const cur=(document.getElementById('voiceIdInput').value||document.getElementById('voice').value||'').trim();
   const box=document.getElementById('vlResults');
-  if(!vlItems.length){box.innerHTML='';return;}
-  box.innerHTML=vlItems.map(v=>{
+  box.textContent='';
+  if(!vlItems.length)return;
+  vlItems.forEach(v=>{
     const meta=[v.lang,v.accent,v.gender,v.pitch].filter(Boolean).join(' • ');
-    const cls=v.id===cur?'vl-item sel':'vl-item';
-    const badge=v.studio?'<span style="font-size:.72rem;background:#0f213d;color:#67e8f9;border:1px solid #0284c7;border-radius:99px;padding:1px 7px">⭐ אולפן</span>':'';
-    return `<button type="button" class="${cls}" data-vid="${esc(v.id)}" onclick="syncVoiceControls('${esc(v.id)}')">
-      <div style="display:flex;justify-content:space-between;gap:8px;align-items:center">
-        <span style="display:flex;gap:6px;align-items:center"><strong dir="ltr">${esc(v.name||v.id)}</strong>${badge}</span>
-        <span dir="ltr" style="font-size:.75rem;color:var(--cyan)">${esc(v.id)}</span>
-      </div>
-      ${meta?`<div style="font-size:.76rem;color:#cbd5e1;margin-top:2px" dir="ltr">${esc(meta)}</div>`:''}
-      ${v.desc?`<div style="font-size:.77rem;color:var(--muted);margin-top:2px">${esc(v.desc)}</div>`:''}
-    </button>`;
-  }).join('');
+    const btn=document.createElement('button');
+    btn.type='button';
+    btn.className=v.id===cur?'vl-item sel':'vl-item';
+    btn.dataset.vid=v.id||'';
+    btn.addEventListener('click',()=>syncVoiceControls(v.id));
+    const head=document.createElement('div');
+    head.style.cssText='display:flex;justify-content:space-between;gap:8px;align-items:center';
+    const left=document.createElement('span');
+    left.style.cssText='display:flex;gap:6px;align-items:center';
+    const nameEl=document.createElement('strong');
+    nameEl.dir='ltr';
+    nameEl.textContent=v.name||v.id||'';
+    left.appendChild(nameEl);
+    if(v.studio){
+      const badge=document.createElement('span');
+      badge.style.cssText='font-size:.72rem;background:#0f213d;color:#67e8f9;border:1px solid #0284c7;border-radius:99px;padding:1px 7px';
+      badge.textContent='⭐ אולפן';
+      left.appendChild(badge);
+    }
+    const idEl=document.createElement('span');
+    idEl.dir='ltr';
+    idEl.style.cssText='font-size:.75rem;color:var(--cyan)';
+    idEl.textContent=v.id||'';
+    head.appendChild(left);
+    head.appendChild(idEl);
+    btn.appendChild(head);
+    if(meta){
+      const metaEl=document.createElement('div');
+      metaEl.style.cssText='font-size:.76rem;color:#cbd5e1;margin-top:2px';
+      metaEl.dir='ltr';
+      metaEl.textContent=meta;
+      btn.appendChild(metaEl);
+    }
+    if(v.desc){
+      const descEl=document.createElement('div');
+      descEl.style.cssText='font-size:.77rem;color:var(--muted);margin-top:2px';
+      descEl.textContent=v.desc;
+      btn.appendChild(descEl);
+    }
+    box.appendChild(btn);
+  });
 }
 async function searchPortalVoices(append){
   const st=document.getElementById('vlStatus');
@@ -585,7 +643,7 @@ async function searchPortalVoices(append){
   if(append&&vlNextToken)p.set('page_token',vlNextToken);
   btn.disabled=true;st.textContent='טוען קולות מ-Google...';
   try{
-    const r=await fetch('/api/voices?'+p.toString(),{headers:{'X-Robi-Token':'1'}});
+    const r=await fetch('/api/voices?'+p.toString(),{headers:{'X-Robi-Token':CSRF_TOKEN}});
     const d=await r.json();
     if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
     const list=d.voices||[];
@@ -617,7 +675,7 @@ async function saveAll(){
     kids:state.kids.filter(k=>k.name&&k.name.trim())
   };
   try{
-    const r=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json','X-Robi-Token':'1'},body:JSON.stringify(payload)});
+    const r=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json','X-Robi-Token':CSRF_TOKEN},body:JSON.stringify(payload)});
     if(!r.ok){const et=await r.text().catch(()=>'');throw new Error(et||('HTTP '+r.status));}
     document.getElementById('geminiKey').value='';
     showToast('ההגדרות נשמרו והוחלו על רובי!');
@@ -631,10 +689,27 @@ function getLocalIsoDay(){
   return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 }
 
+let syncingUsageDay=false;
+async function maybeSyncUsageDay(st){
+  const localDay=getLocalIsoDay();
+  if(!syncingUsageDay&&st&&st.usage_day!==localDay){
+    syncingUsageDay=true;
+    try{
+      if(await sendCtrl({sync_usage_day:localDay})){
+        const sr=await fetch('/api/status');
+        if(sr.ok)return await sr.json();
+      }
+    }catch(e){}
+    finally{syncingUsageDay=false;}
+  }
+  return st;
+}
+
 async function refreshStatusOnly(){
   try{
-    const sr=await fetch('/api/status?day='+encodeURIComponent(getLocalIsoDay()));
-    const st=await sr.json();
+    const sr=await fetch('/api/status');
+    let st=await sr.json();
+    st=await maybeSyncUsageDay(st);
     const actMod=st.active_model||st.last_model||'מוכן';
     document.getElementById('statusBar').innerHTML=`
       <span class="pill">📶 ${esc(st.ssid||'WiFi')} (${st.rssi||0} dBm)</span>
@@ -652,9 +727,10 @@ async function refreshStatusOnly(){
 
 async function loadAll(){
   try{
-    const [cr,sr]=await Promise.all([fetch('/api/config'),fetch('/api/status?day='+encodeURIComponent(getLocalIsoDay()))]);
+    const [cr,sr]=await Promise.all([fetch('/api/config'),fetch('/api/status')]);
     const cfg=await cr.json();
-    const st=await sr.json();
+    let st=await sr.json();
+    st=await maybeSyncUsageDay(st);
     document.getElementById('botName').value=cfg.bot_name||'רובי';
     document.getElementById('personaMode').value=cfg.persona_mode||((cfg.kids&&cfg.kids.length)?'hybrid':'assistant');
     document.getElementById('preferredModel').value=cfg.preferred_model||'auto';
