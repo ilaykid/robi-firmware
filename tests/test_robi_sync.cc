@@ -3,6 +3,7 @@
 #include "../firmware/robi/robi_games.h"
 #include "../firmware/robi/robi_imu.h"
 #include "../firmware/robi/robi_mdns.h"
+#include "../firmware/robi/robi_motion.h"
 #include "../firmware/robi/robi_sfx.h"
 #include "../firmware/robi/robi_utf8.h"
 
@@ -758,6 +759,58 @@ void TestDacCursorMultiTurnEmotionsAndOddWrap() {
     for (size_t i = 0; i < 777; ++i) assert(verify_buf[3000 + i] == static_cast<int16_t>(20000 + i));
 }
 
+void TestMotionSequencerAndCliffSafety() {
+    robi::MotionAction act = robi::MotionAction::kStop;
+    assert(robi::ParseMotionAction("wave_right", act) && act == robi::MotionAction::kWaveRight);
+    assert(robi::ParseMotionAction("right-arm", act) && act == robi::MotionAction::kWaveRight);
+    assert(robi::ParseMotionAction("WAVE_LEFT", act) && act == robi::MotionAction::kWaveLeft);
+    assert(robi::ParseMotionAction("dance", act) && act == robi::MotionAction::kDance);
+    assert(robi::ParseMotionAction("move_forward", act) && act == robi::MotionAction::kMoveForward);
+    assert(robi::ParseMotionAction("spin_around", act) && act == robi::MotionAction::kSpinAround);
+    assert(!robi::ParseMotionAction("nonexistent_cmd", act));
+
+    robi::MotionSequencer seq;
+
+    // 1. Wave Right Arm: wheels stay FULL_OFF (0), left arm stays neutral (~1500), right arm waves,
+    //    then both arms relax back to FULL_OFF (0) after hold window!
+    assert(seq.StartAction(robi::MotionAction::kWaveRight));
+    bool saw_right_wave = false;
+    for (int t = 0; t < 80; ++t) {
+        auto f = seq.Step(40, false, false);
+        assert(f.ch_us[0] == 0 && f.ch_us[1] == 0);
+        if (f.ch_us[3] > 1600) saw_right_wave = true;
+    }
+    assert(saw_right_wave);
+    auto idle_f = seq.Step(40, false, false);
+    assert(!idle_f.active);
+    assert(idle_f.ch_us[0] == 0 && idle_f.ch_us[1] == 0 &&
+           idle_f.ch_us[2] == 0 && idle_f.ch_us[3] == 0);
+
+    // 2. Mirror wheel kinematics on MoveForward: Left > 1500 (CCW), Right < 1500 (CW)
+    assert(seq.StartAction(robi::MotionAction::kMoveForward, 600, /*cliff_now=*/false));
+    auto fwd = seq.Step(40, /*cliff_detected=*/false, /*inhibit_wheels=*/false);
+    assert(fwd.ch_us[0] > 1600 && fwd.ch_us[1] < 1400);
+
+    // 3. Mid-drive TCRT5000 cliff edge emergency brake: reverses both wheels immediately!
+    auto cliff_f = seq.Step(40, /*cliff_detected=*/true, /*inhibit_wheels=*/false);
+    assert(cliff_f.cliff_emergency_triggered);
+    assert(cliff_f.ch_us[0] < 1400 && cliff_f.ch_us[1] > 1600);  // Reverse brake!
+
+    // 4. Start-time cliff guard blocks forward motion before rolling a millimeter
+    seq.StopImmediate();
+    assert(!seq.StartAction(robi::MotionAction::kMoveForward, 600, /*cliff_now=*/true));
+    auto blk_f = seq.Step(40, true, false);
+    assert(blk_f.cliff_blocked_start);
+    assert(blk_f.ch_us[0] == 0 && blk_f.ch_us[1] == 0);
+
+    // 5. Wheel inhibition during Forehead game / Face-down sleep keeps wheels 0 even in Dance
+    seq.StopImmediate();
+    assert(seq.StartAction(robi::MotionAction::kDance));
+    auto inh_f = seq.Step(40, false, /*inhibit_wheels=*/true);
+    assert(inh_f.ch_us[0] == 0 && inh_f.ch_us[1] == 0);
+    assert(inh_f.ch_us[2] != 0 && inh_f.ch_us[3] != 0);
+}
+
 }  // namespace
 
 int main() {
@@ -773,6 +826,7 @@ int main() {
     TestMdnsParserAndNsecBuilder();
     TestImuGesturesAndForeheadTilt();
     TestSfxSynthAndGamesEngine();
-    std::printf("ALL ROBI v3.2 SYNC, IMU, SFX & GAMES UNIT TESTS PASSED!\n");
+    TestMotionSequencerAndCliffSafety();
+    std::printf("ALL ROBI v3.2 SYNC, IMU, SFX, GAMES & MOTION UNIT TESTS PASSED!\n");
     return 0;
 }

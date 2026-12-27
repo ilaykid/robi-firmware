@@ -2,6 +2,7 @@
 #include "robi_config.h"
 #include "robi_face_math.h"
 #include "robi_games.h"
+#include "robi_motion.h"
 #include "robi_utf8.h"
 
 #include "application.h"
@@ -774,6 +775,38 @@ std::string GeminiLiveProtocol::BuildSetupJson(const std::string& model_name,
         cJSON_AddItemToObject(params, "properties", props);
         cJSON* req = cJSON_CreateArray();
         cJSON_AddItemToArray(req, cJSON_CreateString("query"));
+        cJSON_AddItemToObject(params, "required", req);
+        cJSON_AddItemToObject(fn, "parameters", params);
+        cJSON_AddItemToArray(fdecls, fn);
+    }
+
+    if (robi::RobiMotionService::GetInstance().IsAvailable()) {
+        cJSON* fn = cJSON_CreateObject();
+        cJSON_AddStringToObject(fn, "name", "move_robot");
+        cJSON_AddStringToObject(
+            fn, "description",
+            "Move Robi's physical motorized arms and wheels! Call immediately whenever asked to move right arm, move left arm, wave hello/goodbye, raise/lower arms, dance, cheer, drive forward/backward, turn left/right, spin around, wiggle, or stop.");
+        cJSON* params = cJSON_CreateObject();
+        cJSON_AddStringToObject(params, "type", "OBJECT");
+        cJSON* props = cJSON_CreateObject();
+
+        cJSON* a_prop = cJSON_CreateObject();
+        cJSON_AddStringToObject(a_prop, "type", "STRING");
+        cJSON_AddStringToObject(
+            a_prop, "description",
+            "One of: wave_right, wave_left, wave_both, raise_right_arm, raise_left_arm, raise_both_arms, lower_arms, dance, cheer, move_forward, move_backward, turn_left, turn_right, spin_around, wiggle, stop");
+        cJSON_AddItemToObject(props, "action", a_prop);
+
+        cJSON* d_prop = cJSON_CreateObject();
+        cJSON_AddStringToObject(d_prop, "type", "INTEGER");
+        cJSON_AddStringToObject(
+            d_prop, "description",
+            "Optional duration in milliseconds (300 to 2500) when a shorter or longer drive, turn, or arm hold is requested");
+        cJSON_AddItemToObject(props, "duration_ms", d_prop);
+
+        cJSON_AddItemToObject(params, "properties", props);
+        cJSON* req = cJSON_CreateArray();
+        cJSON_AddItemToArray(req, cJSON_CreateString("action"));
         cJSON_AddItemToObject(params, "required", req);
         cJSON_AddItemToObject(fn, "parameters", params);
         cJSON_AddItemToArray(fdecls, fn);
@@ -1629,6 +1662,14 @@ void GeminiLiveProtocol::EmitLocalJson(const std::string& json_str) {
 }
 
 void GeminiLiveProtocol::EmitEmotion(const std::string& emotion) {
+    if (emotion == "listening") {
+        robi::RobiMotionService::GetInstance().SetListeningQuietMode(true);
+    } else if (!emotion.empty() && emotion.rfind("v:", 0) != 0) {
+        robi::RobiMotionService::GetInstance().SetListeningQuietMode(false);
+        if (speaking_active_.load()) {
+            robi::RobiMotionService::GetInstance().NotifyEmotionWhileSpeaking(emotion.c_str());
+        }
+    }
     std::string j = "{\"type\":\"llm\",\"emotion\":\"" + emotion + "\"}";
     EmitLocalJson(j);
 }
@@ -2386,6 +2427,32 @@ void GeminiLiveProtocol::HandleToolCalls(const cJSON* tool_call) {
             robi::RobiGameHub::GetInstance().QueueCustomHeadsUp(topic, words);
             cJSON_AddStringToObject(res_obj, "result",
                                     "round_queued_say_one_short_kickoff_sentence_now");
+        } else if (name == "move_robot") {
+            bool already_spoke = speaking_active_.load() || receiving_model_audio_.load() ||
+                                 turn_downlink_samples_.load() > 0;
+            if (!already_spoke) {
+                expect_continuation = true;
+            }
+            const cJSON* act_it = args ? cJSON_GetObjectItemCaseSensitive(args, "action") : nullptr;
+            const cJSON* dur_it = args ? cJSON_GetObjectItemCaseSensitive(args, "duration_ms") : nullptr;
+            std::string act_str = (cJSON_IsString(act_it) && act_it->valuestring != nullptr)
+                                      ? act_it->valuestring
+                                      : "wave_both";
+            int dur_ms = cJSON_IsNumber(dur_it) ? std::clamp(dur_it->valueint, 220, 3000) : 0;
+            auto outcome = robi::RobiMotionService::GetInstance().TriggerByName(act_str, dur_ms);
+            cJSON_AddStringToObject(res_obj, "action", act_str.c_str());
+            if (outcome == robi::RobiMotionService::TriggerOutcome::kStarted) {
+                cJSON_AddStringToObject(res_obj, "result", "moving_now");
+            } else if (outcome == robi::RobiMotionService::TriggerOutcome::kBlockedByCliffSensor) {
+                cJSON_AddStringToObject(
+                    res_obj, "result",
+                    "blocked_by_cliff_sensor_table_edge_or_dark_surface_staying_safe");
+                cJSON_AddBoolToObject(res_obj, "cliff_detected", true);
+            } else if (outcome == robi::RobiMotionService::TriggerOutcome::kHardwareUnavailable) {
+                cJSON_AddStringToObject(res_obj, "result", "motion_hardware_not_connected");
+            } else {
+                cJSON_AddStringToObject(res_obj, "result", "unknown_action");
+            }
         } else {
             expect_continuation = true;
             if (name == "set_volume") {

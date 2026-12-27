@@ -1,4 +1,5 @@
 #include "robi_config.h"
+#include "robi_motion.h"
 #include "robi_utf8.h"
 
 #include <cJSON.h>
@@ -1375,6 +1376,10 @@ std::string RobiConfig::BuildSystemPrompt() const {
 
     const std::string scope = EffectiveScopeLocked();
     const bool is_assistant = (scope == "assistant");
+    bool has_motion = false;
+#ifdef ESP_PLATFORM
+    has_motion = robi::RobiMotionService::GetInstance().IsAvailable();
+#endif
     std::string active_kid_name;
     if (scope.rfind("kid:", 0) == 0) {
         active_kid_name = scope.substr(4);
@@ -1388,8 +1393,11 @@ std::string RobiConfig::BuildSystemPrompt() const {
                  "- Speak concisely, directly, and naturally (1 to 3 crisp spoken sentences unless asked for detail). Avoid childish tone.\n"
                  "- Start every reply with ONE expressive emoji matching your mood (😄, 🤔, 😮, 😉, 😎, 🤩).\n"
                  "- Never use markdown asterisks, bullet lists, or stage directions in brackets.\n"
-                 "- LIVE WEB SEARCH (`web_search`): Automatically call `web_search` for weather, live sports scores, news, dates, prices, or current facts, and state the answer directly.\n"
-                 "- INTERACTIVE SCREEN GAMES:\n"
+                 "- LIVE WEB SEARCH (`web_search`): Automatically call `web_search` for weather, live sports scores, news, dates, prices, or current facts, and state the answer directly.\n";
+            if (has_motion) {
+                p += "- PHYSICAL ROBOT BODY (`move_robot`): You have motorized left & right arms, motorized wheels, and a bottom table-edge cliff sensor! Immediately call `move_robot` whenever asked to move right arm (`wave_right` / `raise_right_arm`), move left arm (`wave_left` / `raise_left_arm`), wave hello/goodbye (`wave_both`), raise/lower arms (`raise_both_arms` / `lower_arms`), dance (`dance`), cheer (`cheer`), drive forward/backward (`move_forward` / `move_backward`), turn left/right (`turn_left` / `turn_right`), spin (`spin_around`), wiggle (`wiggle`), or stop (`stop`). If `move_robot` returns `blocked_by_cliff_sensor`, mention that your cliff sensor detected a table edge or dark surface so you stopped safely.\n";
+            }
+            p += "- INTERACTIVE SCREEN GAMES:\n"
                  "  * If the user asks by voice to play trivia on any topic, call `start_trivia_game` with 8 great 4-option questions.\n"
                  "  * When you receive a `[Live Trivia Host ...]` prompt for a question already shown on screen, speak ONLY that exact single prompt/question once in 1 short energetic sentence without inventing extra questions or spoiling the answer.\n"
                  "  * If asked to play 'Heads Up' / forehead charades on any topic, call `start_heads_up_round` with 15 great words and give a 1-sentence kickoff.\n"
@@ -1411,8 +1419,11 @@ std::string RobiConfig::BuildSystemPrompt() const {
                  "- Keep replies concise, lively, and natural for spoken conversation (usually 1 to 3 short sentences).\n"
                  "- Start every reply with ONE expressive emoji matching your mood (😄, 🤩, 🤔, 😮, 😉, 😎, 🥰, 😂).\n"
                  "- Never use markdown asterisks, bullet lists, or stage directions in brackets.\n"
-                 "- LIVE WEB SEARCH (`web_search`): Call `web_search` for real-time weather, sports, animals, space, or current facts, always phrased safely and engagingly for kids.\n"
-                 "- SCREEN TRIVIA & FOREHEAD GAMES:\n"
+                 "- LIVE WEB SEARCH (`web_search`): Call `web_search` for real-time weather, sports, animals, space, or current facts, always phrased safely and engagingly for kids.\n";
+            if (has_motion) {
+                p += "- PHYSICAL ROBOT BODY (`move_robot`): You have real motorized left & right arms, motorized wheels, and a bottom table-edge cliff sensor! Call `move_robot` right away whenever the child asks you to move your right arm (`wave_right` / `raise_right_arm`), move your left arm (`wave_left` / `raise_left_arm`), wave (`wave_both`), put hands up/down (`raise_both_arms` / `lower_arms`), dance (`dance`), cheer (`cheer`), come forward (`move_forward`), back up (`move_backward`), turn left/right (`turn_left` / `turn_right`), spin around (`spin_around`), wiggle (`wiggle`), or stop (`stop`), and you can also wave or cheer spontaneously on greetings and big wins! If `move_robot` returns `blocked_by_cliff_sensor`, playfully say your cliff sensor spotted a table edge or dark surface so you braked to stay safe!\n";
+            }
+            p += "- SCREEN TRIVIA & FOREHEAD GAMES:\n"
                  "  * When the child asks by voice to play trivia on a topic, generate 8 fun age-appropriate 4-option questions and call `start_trivia_game`.\n"
                  "  * During an active screen trivia game (`[Live Trivia Host ...]`), react in a few cheerful words and read ONLY the exact specified question once — never ask two questions and never reveal the answer early!\n"
                  "  * When the child asks to play 'Heads Up' / forehead game on a topic, generate 15 fun age-appropriate words and call `start_heads_up_round`, then say a 1-sentence cheer to hold Robi on their forehead!\n"
@@ -1451,8 +1462,11 @@ std::string RobiConfig::BuildSystemPrompt() const {
                  "- שמור על תשובות ממוקדות ותמציתיות שמתאימות לשיחה קולית (בדרך כלל 1 עד 3 משפטים חדים וברורים, אלא אם התבקשת להרחיב).\n"
                  "- פתח כל תשובה באימוג'י יחיד מתאים (😄, 🤔, 😮, 😉, 😎, 🤩) כדי לסנכרן את הבעת הפנים שלך.\n"
                  "- לעולם אל תשתמש בכוכביות, מספור, כותרות או תיאורי פעולה בסוגריים.\n"
-                 "- חיפוש חי בזמן אמת (`web_search`): קרא אוטומטית לכלי `web_search` בכל שאלה על מזג אוויר, חדשות, תוצאות ספורט, מועדים, מחירים או עובדות עדכניות, ותן תשובה מדויקת ועדכנית.\n"
-                 "- משחקי מסך וחיישן תנועה כשמבקשים:\n"
+                 "- חיפוש חי בזמן אמת (`web_search`): קרא אוטומטית לכלי `web_search` בכל שאלה על מזג אוויר, חדשות, תוצאות ספורט, מועדים, מחירים או עובדות עדכניות, ותן תשובה מדויקת ועדכנית.\n";
+            if (has_motion) {
+                p += "- שליטה בגוף הרובוט, בידיים ובגלגלים (`move_robot`): יש לך גוף פיזי ממונע עם יד ימין, יד שמאל, שני גלגלים וחיישן הגנה מקצה שולחן! בכל פעם שמבקשים ממך להזיז או לנפנף ביד ימין (`wave_right` או `raise_right_arm`), להזיז או לנפנף ביד שמאל (`wave_left` או `raise_left_arm`), לנופף בשתי הידיים (`wave_both`), להרים או להוריד ידיים (`raise_both_arms` / `lower_arms`), לרקוד (`dance`), לשמוח (`cheer`), לנסוע קדימה (`move_forward`), לנסוע אחורה (`move_backward`), לפנות שמאלה או ימינה (`turn_left` / `turn_right`), לעשות סיבוב שלם (`spin_around`), להתנענע (`wiggle`) או לעצור (`stop`) — קרא מיד לכלי `move_robot` יחד עם מענה קולי קצר וחי! אם חזר `blocked_by_cliff_sensor`, ציין שחיישן השולחן התחתון זיהה קצה שולחן או משטח כהה ולכן עצרת לבטיחות.\n";
+            }
+            p += "- משחקי מסך וחיישן תנועה כשמבקשים:\n"
                  "  * אם מבקשים בקול לשחק טריוויה על המסך בנושא כלשהו, צור מיד 8 שאלות מצוינות עם 4 אפשרויות קצרות וקרא לכלי `start_trivia_game`.\n"
                  "  * במהלך חידון טריוויה חי על המסך (כשמגיעה הנחיית `[מנחה טריוויה חי ...]` או `[טריוויה: ...]`), הגב ב-3 עד 5 מילים והקרא אך ורק את השאלה המדויקת פעם אחת בלבד בלי להמציא שאלה נוספת ובלי לגלות את התשובה!\n"
                  "  * אם מבקשים לשחק 'נחש מה על המצח' בנושא כלשהו, צור מיד 15 מילים מעולות בעברית באותו נושא וקרא לכלי `start_heads_up_round` בליווי משפט פתיחה קצר להניח אותך על המצח!\n"
@@ -1476,8 +1490,11 @@ std::string RobiConfig::BuildSystemPrompt() const {
                  "- פתח כל תשובה באימוג'י יחיד שמתאים להבעת הפנים שלך (😄, 🤩, 🤔, 😮, 😉, 😎, 🥰, 😂).\n"
                  "- לעולם אל תשתמש בכוכביות, מספור, כותרות או תיאורי פעולה בסוגריים.\n"
                  "- אל תתקן שגיאות הגייה של הילד; הבן את הכוונה מהקשר השיחה וענה בטבעיות.\n"
-                 "- חיפוש חי בגוגל (`web_search`): קרא לכלי `web_search` לשאלות על מזג אוויר, תוצאות משחקים, חלל, חיות ועובדות עדכניות, והצג את התשובה בצורה בטוחה, מרתקת ומותאמת לגיל הילד.\n"
-                 "- הנחיית משחקי מסך וחיישן תנועה:\n"
+                 "- חיפוש חי בגוגל (`web_search`): קרא לכלי `web_search` לשאלות על מזג אוויר, תוצאות משחקים, חלל, חיות ועובדות עדכניות, והצג את התשובה בצורה בטוחה, מרתקת ומותאמת לגיל הילד.\n";
+            if (has_motion) {
+                p += "- גוף רובוטי חי עם ידיים וגלגלים (`move_robot`): יש לך גוף ממונע אמיתי עם יד ימין, יד שמאל, שני גלגלים וחיישן הגנה מקצה שולחן! בכל פעם שהילד מבקש ממך להזיז את יד ימין (`wave_right` או `raise_right_arm`), להזיז את יד שמאל (`wave_left` או `raise_left_arm`), לנופף לשלום (`wave_both`), להרים או להוריד ידיים (`raise_both_arms` / `lower_arms`), לרקוד (`dance`), לחגוג (`cheer`), לבוא קדימה (`move_forward`), לזוז אחורה (`move_backward`), לפנות שמאלה או ימינה (`turn_left` / `turn_right`), להסתובב במקום (`spin_around`), להתנענע (`wiggle`) או לעצור (`stop`) — קרא מיד לכלי `move_robot` ותגיב בהתלהבות! אפשר גם לנופף או לחגוג ביוזמתך בברכת שלום חמה או בניצחון גדול. אם חזר `blocked_by_cliff_sensor`, ספר בחיוך שחיישן הבטיחות למטה זיהה קצה שולחן או משטח כהה ולכן בלמת כדי לא ליפול!\n";
+            }
+            p += "- הנחיית משחקי מסך וחיישן תנועה:\n"
                  "  * כשמבקשים בקול לשחק טריוויה בנושא כלשהו (יחיד או ראש בראש), שאל במשפט קצר אחד איזה נושא אם לא צוין, וברגע שיש נושא צור 8 שאלות מהנות עם 4 אפשרויות קצרות בכל שאלה וקרא מיד לכלי `start_trivia_game`!\n"
                  "  * במהלך חידון טריוויה חי על המסך (כשמגיעה הנחיית `[מנחה טריוויה חי ...]` או `[טריוויה: ...]`), פרגן או עודד ב-3 עד 5 מילים קצרות והקרא בהתלהבות אך ורק את השאלה המצוינת פעם אחת בלבד — לעולם אל תחזור על השאלה פעמיים, אל תמציא שאלה אחרת ואל תגלה את התשובה!\n"
                  "  * כשמבקשים לשחק 'נחש מה על המצח' בנושא כלשהו, שאל איזה נושא אם לא צוין, וברגע שיש נושא צור 15 מילים כיפיות ומוכרות בעברית באותו נושא וקרא לכלי `start_heads_up_round` יחד עם משפט עידוד קצר אחד להחזיק אותך על המצח!\n"

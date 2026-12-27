@@ -1350,11 +1350,13 @@
         }
 
 #ifdef ESP_PLATFORM
-        // 2. Poll QMI8658 IMU gesture events
+        // 2. Poll QMI8658 IMU gesture events & sync motion wheel safety interlocks
+        robi::RobiMotionService::GetInstance().SetWheelsInhibited(imu_sleeping_ || heads_up_.IsActive());
         auto imu_ev = robi::RobiImuService::GetInstance().ConsumePendingEvents();
 
         if (imu_ev.enter_face_down_sleep && !imu_sleeping_) {
             imu_sleeping_ = true;
+            robi::RobiMotionService::GetInstance().StopAll();
             RobiSetHidden(robi_games_home_btn_, true);
             RobiCloseAllGameScreensLocked(false);
             RobiHideTriviaOverlayLocked(true, false);
@@ -1405,6 +1407,7 @@
         if (imu_ev.shake_dizzy && !imu_sleeping_ && !heads_up_.IsActive() && !trivia_.IsActive()) {
             dizzy_until_us_ = now_us + 2400000LL;
             RobiApplyPreset("dizzy", true);
+            robi::RobiMotionService::GetInstance().TriggerAction(robi::MotionAction::kDizzyFlutter);
             if (dev_state != kDeviceStateSpeaking) {
                 Application::GetInstance().Schedule([]() {
                     robi::PlayRobiSfx(robi::RobiSfxId::kDizzyWarble, false);
@@ -1417,6 +1420,11 @@
             if (robi_face_mode_ == robi::ROBI_MODE_IDLE) {
                 RobiApplyPreset("happy", true);
             }
+        }
+
+        if (robi::RobiMotionService::GetInstance().ConsumeCliffEmergencyAlert() &&
+            !imu_sleeping_ && !heads_up_.IsActive()) {
+            RobiApplyPreset("shocked", true);
         }
 
         if (heads_up_.IsActive()) {

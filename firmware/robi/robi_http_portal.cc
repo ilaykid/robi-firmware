@@ -3,6 +3,7 @@
 #include "robi_gemini_live.h"
 #include "robi_imu.h"
 #include "robi_mdns.h"
+#include "robi_motion.h"
 #include "robi_portal_html.h"
 #include "robi_sfx.h"
 #include "robi_utf8.h"
@@ -293,6 +294,23 @@ esp_err_t HandleStatusGet(httpd_req_t* req) {
     cJSON_AddNumberToObject(imu_obj, "az", std::round(samp.az * 100.0f) / 100.0f);
     cJSON_AddItemToObject(root, "imu", imu_obj);
 
+    auto& mot = robi::RobiMotionService::GetInstance();
+    auto mcal = mot.GetCalib();
+    cJSON* mot_obj = cJSON_CreateObject();
+    cJSON_AddBoolToObject(mot_obj, "ok", mot.IsAvailable());
+    cJSON_AddBoolToObject(mot_obj, "moving", mot.IsMoving());
+    cJSON_AddStringToObject(mot_obj, "action", mot.GetActiveActionName().c_str());
+    cJSON_AddBoolToObject(mot_obj, "cliff_detected", mot.IsCliffDetected());
+    cJSON_AddNumberToObject(mot_obj, "arm_left_center_us", mcal.arm_left_center_us);
+    cJSON_AddNumberToObject(mot_obj, "arm_right_center_us", mcal.arm_right_center_us);
+    cJSON_AddNumberToObject(mot_obj, "wheel_left_stop_us", mcal.wheel_left_stop_us);
+    cJSON_AddNumberToObject(mot_obj, "wheel_right_stop_us", mcal.wheel_right_stop_us);
+    cJSON_AddNumberToObject(mot_obj, "wheel_dir_sign", mcal.wheel_dir_sign);
+    cJSON_AddNumberToObject(mot_obj, "arm_dir_sign", mcal.arm_dir_sign);
+    cJSON_AddBoolToObject(mot_obj, "cliff_guard", mcal.cliff_guard);
+    cJSON_AddBoolToObject(mot_obj, "auto_gestures", mcal.auto_gestures);
+    cJSON_AddItemToObject(root, "motion", mot_obj);
+
     if (include_ui) {
         std::string ui_raw = RobiConfig::GetInstance().GetUiStatusJson();
         cJSON* ui_obj = cJSON_ParseWithLength(ui_raw.data(), ui_raw.size());
@@ -380,6 +398,39 @@ esp_err_t HandleControlPost(httpd_req_t* req) {
     const cJSON* z_sign = cJSON_GetObjectItemCaseSensitive(root, "imu_z_sign");
     if (cJSON_IsNumber(z_sign)) {
         robi::RobiImuService::GetInstance().OverrideZFrontSign(static_cast<float>(z_sign->valuedouble));
+    }
+    if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "motion_stop"))) {
+        robi::RobiMotionService::GetInstance().StopAll();
+    }
+    const cJSON* m_act = cJSON_GetObjectItemCaseSensitive(root, "motion_action");
+    if (cJSON_IsString(m_act) && m_act->valuestring != nullptr && m_act->valuestring[0] != '\0') {
+        const cJSON* m_dur = cJSON_GetObjectItemCaseSensitive(root, "duration_ms");
+        int dur_ms = cJSON_IsNumber(m_dur) ? std::clamp(m_dur->valueint, 220, 3000) : 0;
+        robi::RobiMotionService::GetInstance().TriggerByName(m_act->valuestring, dur_ms);
+    }
+    {
+        auto& mot = robi::RobiMotionService::GetInstance();
+        auto mcal = mot.GetCalib();
+        bool cal_changed = false;
+        const cJSON* al = cJSON_GetObjectItemCaseSensitive(root, "arm_left_center_us");
+        if (cJSON_IsNumber(al)) { mcal.arm_left_center_us = al->valueint; cal_changed = true; }
+        const cJSON* ar = cJSON_GetObjectItemCaseSensitive(root, "arm_right_center_us");
+        if (cJSON_IsNumber(ar)) { mcal.arm_right_center_us = ar->valueint; cal_changed = true; }
+        const cJSON* wl = cJSON_GetObjectItemCaseSensitive(root, "wheel_left_stop_us");
+        if (cJSON_IsNumber(wl)) { mcal.wheel_left_stop_us = wl->valueint; cal_changed = true; }
+        const cJSON* wr = cJSON_GetObjectItemCaseSensitive(root, "wheel_right_stop_us");
+        if (cJSON_IsNumber(wr)) { mcal.wheel_right_stop_us = wr->valueint; cal_changed = true; }
+        const cJSON* wd = cJSON_GetObjectItemCaseSensitive(root, "wheel_dir_sign");
+        if (cJSON_IsNumber(wd)) { mcal.wheel_dir_sign = (wd->valueint >= 0) ? 1 : -1; cal_changed = true; }
+        const cJSON* ad = cJSON_GetObjectItemCaseSensitive(root, "arm_dir_sign");
+        if (cJSON_IsNumber(ad)) { mcal.arm_dir_sign = (ad->valueint >= 0) ? 1 : -1; cal_changed = true; }
+        const cJSON* cg = cJSON_GetObjectItemCaseSensitive(root, "cliff_guard");
+        if (cJSON_IsBool(cg)) { mcal.cliff_guard = cJSON_IsTrue(cg); cal_changed = true; }
+        const cJSON* ag = cJSON_GetObjectItemCaseSensitive(root, "auto_gestures");
+        if (cJSON_IsBool(ag)) { mcal.auto_gestures = cJSON_IsTrue(ag); cal_changed = true; }
+        if (cal_changed) {
+            mot.UpdateCalib(mcal, true);
+        }
     }
     const cJSON* sfx = cJSON_GetObjectItemCaseSensitive(root, "play_sfx");
     if (cJSON_IsNumber(sfx)) {
