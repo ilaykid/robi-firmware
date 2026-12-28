@@ -174,6 +174,152 @@ inline const char* MotionActionName(MotionAction a) {
     return "idle";
 }
 
+// Deterministic bilingual (Hebrew + English) spoken-command intent matcher used as a zero-miss
+// on-device safety net whenever the Live audio model replies verbally without emitting toolCall.
+inline bool MatchDirectVoiceMotionIntent(const std::string& raw, MotionAction& out) {
+    if (raw.empty() || raw.size() > 190 || raw[0] == '[') {
+        return false;
+    }
+    std::string s;
+    s.reserve(raw.size() + 2);
+    s.push_back(' ');
+    for (unsigned char c : raw) {
+        if (c >= 'A' && c <= 'Z') {
+            s.push_back(static_cast<char>(c + ('a' - 'A')));
+        } else if (c == ',' || c == '.' || c == '!' || c == '?' || c == ':' || c == ';' ||
+                   c == '"' || c == '\'' || c == '-' || c == '\n' || c == '\r' || c == '\t') {
+            s.push_back(' ');
+        } else {
+            s.push_back(static_cast<char>(c));
+        }
+    }
+    s.push_back(' ');
+
+    auto has = [&](const char* sub) -> bool { return s.find(sub) != std::string::npos; };
+
+    // 1. Stop / Freeze commands (override everything, including negations)
+    if (has(" עצור ") || has(" תעצור ") || has(" תפסיק לזוז ") || has(" תפסיק לרקוד ") ||
+        has(" עמוד במקום ") || has(" stop moving ") || has(" stop dancing ") || has(" freeze ")) {
+        out = MotionAction::kStop;
+        return true;
+    }
+
+    // 2. Respect explicit negative commands ("don't move!")
+    if (has("אל תזוז") || has("אל תזיז") || has("אל תרקוד") || has("לא לזוז") ||
+        has("בלי לזוז") || has("don t move") || has("dont move") || has("do not move")) {
+        return false;
+    }
+
+    const bool move_verb = has("תזיז") || has("להזיז") || has("הזז") || has("מזיז") ||
+                           has("תנופף") || has("לנופף") || has("נופף") || has("תנפנף") ||
+                           has("לנפנף") || has("תניף") || has("שלום") ||
+                           has("move ") || has("wave ");
+    const bool raise_verb = has("תרים") || has("להרים") || has("הרם") || has("למעלה") ||
+                            has("raise ") || has("lift ");
+    const bool lower_verb = has("תוריד") || has("להוריד") || has("הורד") || has("למטה") ||
+                            has("lower ") || has("put down");
+
+    // 3. Specific Right Arm vs Left Arm
+    if (has("יד ימין") || has("היד הימנית") || has("ביד ימין") ||
+        has("right arm") || has("right hand")) {
+        if (raise_verb) {
+            out = MotionAction::kRaiseRightArm;
+            return true;
+        }
+        if (move_verb || lower_verb || raw.size() <= 34) {
+            out = MotionAction::kWaveRight;
+            return true;
+        }
+    }
+    if (has("יד שמאל") || has("היד השמאלית") || has("ביד שמאל") ||
+        has("left arm") || has("left hand")) {
+        if (raise_verb) {
+            out = MotionAction::kRaiseLeftArm;
+            return true;
+        }
+        if (move_verb || lower_verb || raw.size() <= 34) {
+            out = MotionAction::kWaveLeft;
+            return true;
+        }
+    }
+
+    // 4. Both Arms (up / down / wave)
+    if (has("ידיים") || has("הידיים") || has("arms") || has("hands")) {
+        if (raise_verb || has("hands up") || has("arms up")) {
+            out = MotionAction::kRaiseBothArms;
+            return true;
+        }
+        if (lower_verb || has("hands down") || has("arms down")) {
+            out = MotionAction::kLowerArms;
+            return true;
+        }
+        if (move_verb) {
+            out = MotionAction::kWaveBoth;
+            return true;
+        }
+    }
+    if (has("תנופף") || has("לנופף") || has("נופף") || has("תנפנף") || has("לנפנף") ||
+        has("תעשה שלום") || has("wave hello") || has("wave to")) {
+        out = MotionAction::kWaveBoth;
+        return true;
+    }
+
+    // 5. Dance & Cheer
+    if (has("תרקוד") || has("לרקוד") || has("נרקוד") || has("תעשה ריקוד") || has("ריקוד") ||
+        has(" dance ")) {
+        out = MotionAction::kDance;
+        return true;
+    }
+    if (has("תחגוג") || has("תריע") || has("תעשה יש")) {
+        out = MotionAction::kCheer;
+        return true;
+    }
+
+    // 6. Turns, Spins, Forward, Backward & General "Move!"
+    if (has("שמאלה") && (has("פנה") || has("תפנה") || has("לפנות") || has("תסתובב") ||
+                         has("זוז") || has("תזוז") || has("סע") || raw.size() <= 28)) {
+        out = MotionAction::kTurnLeft;
+        return true;
+    }
+    if (has("ימינה") && (has("פנה") || has("תפנה") || has("לפנות") || has("תסתובב") ||
+                         has("זוז") || has("תזוז") || has("סע") || raw.size() <= 28)) {
+        out = MotionAction::kTurnRight;
+        return true;
+    }
+    if (has("turn left")) {
+        out = MotionAction::kTurnLeft;
+        return true;
+    }
+    if (has("turn right")) {
+        out = MotionAction::kTurnRight;
+        return true;
+    }
+    if (has("תעשה סיבוב") || has("סיבוב שלם") || has("סיבוב במקום") ||
+        has("תסתובב") || has("להסתובב") || has("spin around") || has("do a spin")) {
+        out = MotionAction::kSpinAround;
+        return true;
+    }
+    if (has("סע קדימה") || has("לנסוע קדימה") || has("זוז קדימה") || has("תזוז קדימה") ||
+        has("תתקדם") || has("להתקדם") || has("בוא אליי") || has("בוא אלי ") ||
+        has("בוא לפה") || has("בוא הנה") || has("move forward") || has("go forward") ||
+        has("come here")) {
+        out = MotionAction::kMoveForward;
+        return true;
+    }
+    if (has("סע אחורה") || has("לנסוע אחורה") || has("זוז אחורה") || has("תזוז אחורה") ||
+        has("לך אחורה") || has("תתרחק") || has("רברס") ||
+        has("move backward") || has("go backward") || has("back up") || has("go back")) {
+        out = MotionAction::kMoveBackward;
+        return true;
+    }
+    if (has("תתנענע") || has("להתנענע") || has("תנענע") || has("תזוז") || has("זוז קצת") ||
+        has("לזוז") || has(" wiggle ")) {
+        out = MotionAction::kWiggle;
+        return true;
+    }
+    return false;
+}
+
 // Pure, deterministic 4-channel servo choreography & cliff-safety engine
 // (host-testable with ASan+UBSan, zero RTOS dependencies).
 // Channel map on PCA9685 (0x40):
@@ -239,30 +385,30 @@ public:
 
         switch (action) {
             case MotionAction::kWaveRight: {
-                Push({220, 0, 0, 0, +52, false});
+                Push({300, 0, 0, 0, +58, false});
                 for (int i = 0; i < 3; ++i) {
-                    Push({240, 0, 0, 0, +20, false});
-                    Push({240, 0, 0, 0, +58, false});
+                    Push({320, 0, 0, 0, -34, false});
+                    Push({320, 0, 0, 0, +58, false});
                 }
-                Push({260, 0, 0, 0, 0, false});
+                Push({320, 0, 0, 0, 0, false});
                 break;
             }
             case MotionAction::kWaveLeft: {
-                Push({220, 0, 0, +52, 0, false});
+                Push({300, 0, 0, +58, 0, false});
                 for (int i = 0; i < 3; ++i) {
-                    Push({240, 0, 0, +20, 0, false});
-                    Push({240, 0, 0, +58, 0, false});
+                    Push({320, 0, 0, -34, 0, false});
+                    Push({320, 0, 0, +58, 0, false});
                 }
-                Push({260, 0, 0, 0, 0, false});
+                Push({320, 0, 0, 0, 0, false});
                 break;
             }
             case MotionAction::kWaveBoth: {
-                Push({220, 0, 0, +52, +52, false});
+                Push({300, 0, 0, +58, +58, false});
                 for (int i = 0; i < 3; ++i) {
-                    Push({230, 0, 0, +22, +56, false});
-                    Push({230, 0, 0, +56, +22, false});
+                    Push({300, 0, 0, -30, +58, false});
+                    Push({300, 0, 0, +58, -30, false});
                 }
-                Push({260, 0, 0, 0, 0, false});
+                Push({320, 0, 0, 0, 0, false});
                 break;
             }
             case MotionAction::kRaiseRightArm: {
@@ -468,7 +614,7 @@ public:
         out.ch_us[kChWheelRight] = WheelPctToUs(false, wr_pct);
 
         if (arms_powered_) {
-            const int max_slew = std::max(8, (dt_ms * 750) / 1000);  // ~750 us/sec smooth slew
+            const int max_slew = std::max(14, (dt_ms * 1650) / 1000);  // ~1650 us/sec crisp smooth slew
             cur_arm_l_us_ = SlewToward(cur_arm_l_us_, target_arm_l_us_, max_slew);
             cur_arm_r_us_ = SlewToward(cur_arm_r_us_, target_arm_r_us_, max_slew);
             out.ch_us[kChArmLeft] = static_cast<uint16_t>(cur_arm_l_us_);
@@ -603,49 +749,8 @@ public:
             return false;
         }
 
-        if (i2c_master_probe(bus_, kPca9685Addr, 35) != ESP_OK) {
-            ESP_LOGW("RobiMotion", "PCA9685 not detected at 0x%02X on GPIO16/17 (head-only mode)",
-                     kPca9685Addr);
-            return false;
-        }
-
-        i2c_device_config_t dev_cfg = {};
-        dev_cfg.dev_addr_length = I2C_ADDR_BIT_LEN_7;
-        dev_cfg.device_address = kPca9685Addr;
-        dev_cfg.scl_speed_hz = 100 * 1000;
-        if (i2c_master_bus_add_device(bus_, &dev_cfg, &dev_) != ESP_OK || dev_ == nullptr) {
-            ESP_LOGW("RobiMotion", "Failed to attach PCA9685 device handle");
-            return false;
-        }
-
-        if (!ConfigurePca9685For50Hz()) {
-            ESP_LOGW("RobiMotion", "PCA9685 50Hz init failed");
-            return false;
-        }
-
-        available_.store(true, std::memory_order_release);
-        ESP_LOGI("RobiMotion", "PCA9685 @ 0x40 (GPIO16/17) + TCRT5000 (GPIO18=%d) active!",
-                 cliff_raw_.load() ? 1 : 0);
-
-        // Allocate task stack in PSRAM to preserve internal SRAM headroom for TLS + Audio DMA
-        if (task_stack_ == nullptr) {
-            task_stack_ = static_cast<StackType_t*>(
-                heap_caps_malloc(3072, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-        }
-        if (task_tcb_ == nullptr) {
-            task_tcb_ = static_cast<StaticTask_t*>(
-                heap_caps_malloc(sizeof(StaticTask_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-        }
-        if (task_stack_ != nullptr && task_tcb_ != nullptr) {
-            task_handle_ = xTaskCreateStatic(
-                [](void* arg) { static_cast<RobiMotionService*>(arg)->TaskLoop(); },
-                "robi_mot", 3072, this, 3, task_stack_, task_tcb_);
-        } else {
-            xTaskCreate(
-                [](void* arg) { static_cast<RobiMotionService*>(arg)->TaskLoop(); },
-                "robi_mot", 3072, this, 3, &task_handle_);
-        }
-        return true;
+        std::lock_guard<std::mutex> lk(mutex_);
+        return TryAttachPca9685Locked();
 #endif
     }
 
@@ -695,12 +800,14 @@ public:
     }
 
     TriggerOutcome TriggerAction(MotionAction action, int duration_ms = 0) {
+        std::lock_guard<std::mutex> lk(mutex_);
         if (!available_.load(std::memory_order_acquire)) {
-            return TriggerOutcome::kHardwareUnavailable;
+            if (!TryAttachPca9685Locked()) {
+                return TriggerOutcome::kHardwareUnavailable;
+            }
         }
         bool cliff_now = (gpio_get_level(kPinCliffDo) != 0);
         cliff_raw_.store(cliff_now, std::memory_order_relaxed);
-        std::lock_guard<std::mutex> lk(mutex_);
         bool ok = seq_.StartAction(action, duration_ms, cliff_now);
         moving_.store(seq_.is_active(), std::memory_order_relaxed);
         return ok ? TriggerOutcome::kStarted : TriggerOutcome::kBlockedByCliffSensor;
@@ -731,6 +838,50 @@ public:
 
 private:
     RobiMotionService() = default;
+
+    bool TryAttachPca9685Locked() {
+        if (available_.load(std::memory_order_relaxed)) return true;
+        if (bus_ == nullptr) return false;
+        if (i2c_master_probe(bus_, kPca9685Addr, 35) != ESP_OK) {
+            return false;
+        }
+        if (dev_ == nullptr) {
+            i2c_device_config_t dev_cfg = {};
+            dev_cfg.dev_addr_length = I2C_ADDR_BIT_LEN_7;
+            dev_cfg.device_address = kPca9685Addr;
+            dev_cfg.scl_speed_hz = 100 * 1000;
+            if (i2c_master_bus_add_device(bus_, &dev_cfg, &dev_) != ESP_OK || dev_ == nullptr) {
+                dev_ = nullptr;
+                return false;
+            }
+        }
+        if (!ConfigurePca9685For50Hz()) {
+            return false;
+        }
+        available_.store(true, std::memory_order_release);
+        ESP_LOGI("RobiMotion", "PCA9685 @ 0x40 (GPIO16/17) + TCRT5000 (GPIO18=%d) active!",
+                 cliff_raw_.load() ? 1 : 0);
+        if (task_handle_ == nullptr) {
+            if (task_stack_ == nullptr) {
+                task_stack_ = static_cast<StackType_t*>(
+                    heap_caps_malloc(3072, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+            }
+            if (task_tcb_ == nullptr) {
+                task_tcb_ = static_cast<StaticTask_t*>(
+                    heap_caps_malloc(sizeof(StaticTask_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+            }
+            if (task_stack_ != nullptr && task_tcb_ != nullptr) {
+                task_handle_ = xTaskCreateStatic(
+                    [](void* arg) { static_cast<RobiMotionService*>(arg)->TaskLoop(); },
+                    "robi_mot", 3072, this, 3, task_stack_, task_tcb_);
+            } else {
+                xTaskCreate(
+                    [](void* arg) { static_cast<RobiMotionService*>(arg)->TaskLoop(); },
+                    "robi_mot", 3072, this, 3, &task_handle_);
+            }
+        }
+        return true;
+    }
 
     bool WriteReg8(uint8_t reg, uint8_t val) {
         if (dev_ == nullptr) return false;

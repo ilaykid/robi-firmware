@@ -809,6 +809,25 @@ void TestMotionSequencerAndCliffSafety() {
     auto inh_f = seq.Step(40, false, /*inhibit_wheels=*/true);
     assert(inh_f.ch_us[0] == 0 && inh_f.ch_us[1] == 0);
     assert(inh_f.ch_us[2] != 0 && inh_f.ch_us[3] != 0);
+
+    // 6. Bilingual Hebrew + English Direct Voice Motion Intent Matcher (Zero-Miss Safety Net)
+    robi::MotionAction m = robi::MotionAction::kStop;
+    assert(robi::MatchDirectVoiceMotionIntent("רובי תזיז את יד ימין", m) && m == robi::MotionAction::kWaveRight);
+    assert(robi::MatchDirectVoiceMotionIntent("תרים את היד הימנית", m) && m == robi::MotionAction::kRaiseRightArm);
+    assert(robi::MatchDirectVoiceMotionIntent("תנופף ביד שמאל!", m) && m == robi::MotionAction::kWaveLeft);
+    assert(robi::MatchDirectVoiceMotionIntent("תרקוד בשבילי קצת", m) && m == robi::MotionAction::kDance);
+    assert(robi::MatchDirectVoiceMotionIntent("בוא אליי קדימה", m) && m == robi::MotionAction::kMoveForward);
+    assert(robi::MatchDirectVoiceMotionIntent("זוז אחורה", m) && m == robi::MotionAction::kMoveBackward);
+    assert(robi::MatchDirectVoiceMotionIntent("תעשה סיבוב שלם", m) && m == robi::MotionAction::kSpinAround);
+    assert(robi::MatchDirectVoiceMotionIntent("פנה שמאלה", m) && m == robi::MotionAction::kTurnLeft);
+    assert(robi::MatchDirectVoiceMotionIntent("רובי תזוז!", m) && m == robi::MotionAction::kWiggle);
+    assert(robi::MatchDirectVoiceMotionIntent("עצור עכשיו!", m) && m == robi::MotionAction::kStop);
+    // Negations and ordinary stories/questions must NEVER false-trigger!
+    assert(!robi::MatchDirectVoiceMotionIntent("אל תזוז לשום מקום", m));
+    assert(!robi::MatchDirectVoiceMotionIntent("אל תזיז את יד ימין", m));
+    assert(!robi::MatchDirectVoiceMotionIntent("מה השעה עכשיו בירושלים?", m));
+    assert(!robi::MatchDirectVoiceMotionIntent("ספר לי עובדה מעניינת על חורים שחורים בחלל", m));
+    assert(!robi::MatchDirectVoiceMotionIntent("[מנחה טריוויה חי: קרא את שאלה 2]", m));
 }
 
 }  // namespace

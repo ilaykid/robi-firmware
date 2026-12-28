@@ -1376,9 +1376,9 @@ std::string RobiConfig::BuildSystemPrompt() const {
 
     const std::string scope = EffectiveScopeLocked();
     const bool is_assistant = (scope == "assistant");
-    bool has_motion = false;
-#ifdef ESP_PLATFORM
-    has_motion = robi::RobiMotionService::GetInstance().IsAvailable();
+    bool has_motion = true;
+#if defined(CONFIG_BOARD_TYPE_WAVESHARE_ESP32_S3_TOUCH_AMOLED_1_75C)
+    has_motion = false;
 #endif
     std::string active_kid_name;
     if (scope.rfind("kid:", 0) == 0) {

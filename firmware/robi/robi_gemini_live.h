@@ -129,6 +129,7 @@ private:
     std::atomic<bool> user_turn_had_speech_{false};
     std::atomic<bool> server_ack_received_{false};
     std::atomic<bool> silent_nudge_used_{false};
+    std::atomic<bool> turn_had_move_tool_{false};
     std::atomic<bool> backstop_stream_end_sent_{false};
     std::atomic<bool> thinking_face_shown_{false};
     std::atomic<int> consecutive_timeouts_{0};

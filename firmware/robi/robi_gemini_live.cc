@@ -780,21 +780,33 @@ std::string GeminiLiveProtocol::BuildSetupJson(const std::string& model_name,
         cJSON_AddItemToArray(fdecls, fn);
     }
 
-    if (robi::RobiMotionService::GetInstance().IsAvailable()) {
+#if !defined(CONFIG_BOARD_TYPE_WAVESHARE_ESP32_S3_TOUCH_AMOLED_1_75C)
+    {
         cJSON* fn = cJSON_CreateObject();
         cJSON_AddStringToObject(fn, "name", "move_robot");
         cJSON_AddStringToObject(
             fn, "description",
-            "Move Robi's physical motorized arms and wheels! Call immediately whenever asked to move right arm, move left arm, wave hello/goodbye, raise/lower arms, dance, cheer, drive forward/backward, turn left/right, spin around, wiggle, or stop.");
+            "MANDATORY physical motor tool for Robi's real motorized arms and wheels! You MUST call move_robot BEFORE speaking whenever the user asks in Hebrew or English to move (תזוז), move/wave right arm (יד ימין -> wave_right), move/wave left arm (יד שמאל -> wave_left), wave hello/goodbye (תנופף -> wave_both), raise/lower arms (תרים/תוריד ידיים), dance (תרקוד -> dance), cheer (תחגוג -> cheer), drive forward/backward (סע קדימה/בוא אליי -> move_forward, אחורה -> move_backward), turn left/right (שמאלה/ימינה), spin (תסתובב -> spin_around), or stop (עצור -> stop). NEVER pretend in speech that you moved without calling move_robot!");
         cJSON* params = cJSON_CreateObject();
         cJSON_AddStringToObject(params, "type", "OBJECT");
         cJSON* props = cJSON_CreateObject();
 
         cJSON* a_prop = cJSON_CreateObject();
         cJSON_AddStringToObject(a_prop, "type", "STRING");
-        cJSON_AddStringToObject(
-            a_prop, "description",
-            "One of: wave_right, wave_left, wave_both, raise_right_arm, raise_left_arm, raise_both_arms, lower_arms, dance, cheer, move_forward, move_backward, turn_left, turn_right, spin_around, wiggle, stop");
+        cJSON_AddStringToObject(a_prop, "description", "Physical motor choreography action to execute right now");
+        static const char* const kMoveEnums[] = {
+            "wave_right", "wave_left", "wave_both",
+            "raise_right_arm", "raise_left_arm", "raise_both_arms", "lower_arms",
+            "dance", "cheer",
+            "move_forward", "move_backward",
+            "turn_left", "turn_right", "spin_around",
+            "wiggle", "stop",
+        };
+        cJSON* enum_arr = cJSON_CreateArray();
+        for (const char* ev : kMoveEnums) {
+            cJSON_AddItemToArray(enum_arr, cJSON_CreateString(ev));
+        }
+        cJSON_AddItemToObject(a_prop, "enum", enum_arr);
         cJSON_AddItemToObject(props, "action", a_prop);
 
         cJSON* d_prop = cJSON_CreateObject();
@@ -811,6 +823,7 @@ std::string GeminiLiveProtocol::BuildSetupJson(const std::string& model_name,
         cJSON_AddItemToObject(fn, "parameters", params);
         cJSON_AddItemToArray(fdecls, fn);
     }
+#endif
 
     (void)include_google_search;
     cJSON_AddItemToObject(tools_obj, "functionDeclarations", fdecls);
@@ -1444,6 +1457,7 @@ void GeminiLiveProtocol::EnqueueClientTextTurn(const std::string& text) {
     int64_t now_us = esp_timer_get_time();
     drop_turn_.store(false);
     turn_complete_.store(false);
+    turn_had_move_tool_.store(false);
     turn_downlink_samples_.store(0);
     user_turn_had_speech_.store(false);
     server_ack_received_.store(false);
@@ -1472,6 +1486,7 @@ void GeminiLiveProtocol::EnqueueSilentTurnNudge(const std::string& user_text) {
     int64_t now_us = esp_timer_get_time();
     drop_turn_.store(false);
     turn_complete_.store(false);
+    turn_had_move_tool_.store(false);
     turn_downlink_samples_.store(0);
     user_turn_had_speech_.store(false);
     server_ack_received_.store(false);
@@ -1903,12 +1918,28 @@ void GeminiLiveProtocol::RxWorkerLoop() {
                     std::lock_guard<std::mutex> lk(transcript_mutex_);
                     if (pending_user_transcript_.empty()) {
                         silent_nudge_used_.store(false);
+                        turn_had_move_tool_.store(false);
                     }
                     pending_user_transcript_ += t->valuestring;
                 }
                 last_input_tr_us_.store(now_tr_us);
                 last_activity_us_.store(now_tr_us);
                 user_turn_had_speech_.store(true);
+                if (!turn_had_move_tool_.load()) {
+                    std::string cur_tr;
+                    {
+                        std::lock_guard<std::mutex> lk(transcript_mutex_);
+                        cur_tr = pending_user_transcript_;
+                    }
+                    robi::MotionAction fb_act = robi::MotionAction::kStop;
+                    if (robi::MatchDirectVoiceMotionIntent(cur_tr, fb_act) &&
+                        (fb_act == robi::MotionAction::kStop || receiving_model_audio_.load())) {
+                        turn_had_move_tool_.store(true);
+                        ESP_LOGI(TAG, "Voice transcript motion safety-net -> %s",
+                                 robi::MotionActionName(fb_act));
+                        robi::RobiMotionService::GetInstance().TriggerAction(fb_act);
+                    }
+                }
             }
         }
 
@@ -1986,6 +2017,24 @@ void GeminiLiveProtocol::RxWorkerLoop() {
                             pre_roll_.clear();
                             tx_pcm_batch_.clear();
                             speech_tracker_.ResetTurn();
+                        }
+                        if (first_rx_chunk && !turn_had_move_tool_.load()) {
+                            std::string check_tr;
+                            {
+                                std::lock_guard<std::mutex> lk(transcript_mutex_);
+                                check_tr = pending_user_transcript_;
+                            }
+                            if (check_tr.empty()) {
+                                std::lock_guard<std::mutex> clk(client_turn_mutex_);
+                                check_tr = last_client_turn_text_;
+                            }
+                            robi::MotionAction fb_act = robi::MotionAction::kStop;
+                            if (robi::MatchDirectVoiceMotionIntent(check_tr, fb_act)) {
+                                turn_had_move_tool_.store(true);
+                                ESP_LOGI(TAG, "First-audio voice motion safety-net -> %s",
+                                         robi::MotionActionName(fb_act));
+                                robi::RobiMotionService::GetInstance().TriggerAction(fb_act);
+                            }
                         }
                         tool_hold_until_us_.store(0);
                         tool_sent_at_us_.store(0);
@@ -2428,6 +2477,7 @@ void GeminiLiveProtocol::HandleToolCalls(const cJSON* tool_call) {
             cJSON_AddStringToObject(res_obj, "result",
                                     "round_queued_say_one_short_kickoff_sentence_now");
         } else if (name == "move_robot") {
+            turn_had_move_tool_.store(true);
             bool already_spoke = speaking_active_.load() || receiving_model_audio_.load() ||
                                  turn_downlink_samples_.load() > 0;
             if (!already_spoke) {
